@@ -1,0 +1,12 @@
+name: constants-guard
+description: Fail a pull request that adds a bare number in a threshold, timeout or cap position (`ws constants guard`, D-registry). A line passes with `registry:<name>` or `derive:<from what>` on it or the line above.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        # The script is a verbatim copy of workspace bin/ws-constants.py (a workspace test fails when they differ).
+        git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags origin
+        python3 "${{ github.action_path }}/ws-constants.py" guard --base "origin/${BASE_REF}" .
