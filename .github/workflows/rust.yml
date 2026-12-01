@@ -23,5 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        uses: Egoushka/ci/.github/actions/constants-guard@v1
       - run: cargo build --locked
       - run: cargo test --locked
