@@ -1,0 +1,17 @@
+# This repo's own Dependabot auto-merge: the workflows it updates (github-actions) are checked by self-test.
+name: dependabot-automerge
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [self-test]
+    types: [completed]
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+jobs:
+  automerge:
+    uses: ./.github/workflows/dependabot-automerge.yml
+    secrets: inherit

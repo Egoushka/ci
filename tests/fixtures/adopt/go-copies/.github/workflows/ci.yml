@@ -1,0 +1,8 @@
+name: CI
+on:
+  pull_request:
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: go test ./...

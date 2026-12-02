@@ -1,0 +1,8 @@
+Bump foo from 1.0.0 to 2.0.0
+
+---
+updated-dependencies:
+- dependency-name: foo
+  dependency-version: 2.0.0
+  update-type: version-update:semver-major
+...

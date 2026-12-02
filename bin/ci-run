@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""ci-run: the one runner-agnostic entrypoint of Egoushka/ci.
+
+The prover runs it in the check image, the GitHub reusables (fallback) run it on a runner; both read the same stack
+description in stacks/<stack>.toml (tcache TOML: docs/specs/2026-11-30-test-cache.md section 3).
+
+  ci-run run <stack> [--dir D] [--var k=v]... [--only ID] [--dry-run]   run setup, then each unit, fail fast
+  ci-run units <stack> [--var k=v]...                                    print the resolved description as JSON
+  ci-run scope --paths GLOBS [--event E] [--base-ref R]                  print run=true|false for a pull request
+"""
+import argparse, fnmatch, json, os, subprocess, sys, time, tomllib
+from pathlib import Path
+
+STACKS = Path(__file__).resolve().parent.parent / "stacks"
+
+
+def load(stack, overrides):
+    f = STACKS / f"{stack}.toml"
+    if not f.is_file():
+        sys.exit(f"ci-run: no stack '{stack}' (known: {', '.join(sorted(p.stem for p in STACKS.glob('*.toml')))})")
+    d = tomllib.loads(f.read_text())
+    variables = {**d.get("vars", {}), **overrides}
+    unknown = set(overrides) - set(d.get("vars", {}))
+    if unknown:
+        sys.exit(f"ci-run: stack '{stack}' has no var {', '.join(sorted(unknown))} (has: {', '.join(d.get('vars', {}))})")
+
+    def sub(s):
+        for k, v in variables.items():
+            s = s.replace("{" + k + "}", v)
+        return " ".join(s.split())
+
+    setup = [sub(c) for c in d.get("setup", {}).get("run", []) if sub(c)]
+    units = [{**u, "run": sub(u["run"])} for u in d.get("unit", [])]
+    return {"stack": stack, "vars": variables, "setup": setup, "units": units}
+
+
+def parse_vars(items):
+    out = {}
+    for it in items or []:
+        k, sep, v = it.partition("=")
+        if not sep:
+            sys.exit(f"ci-run: --var needs key=value, got '{it}'")
+        out[k] = v
+    return out
+
+
+def sh(cmd, cwd):
+    return subprocess.run(["bash", "-eo", "pipefail", "-c", cmd], cwd=cwd).returncode
+
+
+def cmd_run(a):
+    d = load(a.stack, parse_vars(a.var))
+    cwd = a.dir
+    if not Path(cwd).is_dir():
+        sys.exit(f"ci-run: directory '{cwd}' does not exist")
+    steps = [("setup", c) for c in d["setup"]] + [(u["id"], u["run"]) for u in d["units"] if not a.only or u["id"] == a.only]
+    if a.only and not any(s[0] == a.only for s in steps):
+        sys.exit(f"ci-run: no unit '{a.only}'")
+    rows = []
+    for name, cmd in steps:
+        print(f"::group::{name}: {cmd}" if os.environ.get("GITHUB_ACTIONS") else f"== {name}: {cmd}", flush=True)
+        t = time.monotonic()
+        rc = 0 if a.dry_run else sh(cmd, cwd)
+        secs = time.monotonic() - t
+        if os.environ.get("GITHUB_ACTIONS"):
+            print("::endgroup::")
+        rows.append((name, "ok" if rc == 0 else "FAIL", secs))
+        print(f"unit {name} {'dry' if a.dry_run else rows[-1][1]} {secs:.1f}s", flush=True)
+        if rc != 0:
+            break
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write("| unit | result | seconds |\n|---|---|---|\n" + "".join(f"| {n} | {r} | {s:.1f} |\n" for n, r, s in rows))
+    return 0 if all(r[1] == "ok" for r in rows) else 1
+
+
+def cmd_units(a):
+    print(json.dumps(load(a.stack, parse_vars(a.var)), indent=2))
+    return 0
+
+
+def cmd_scope(a):
+    event = a.event or os.environ.get("GITHUB_EVENT_NAME", "")
+    globs = [g.strip() for g in (a.paths or "").splitlines() if g.strip()]
+    run = True
+    if globs and event == "pull_request":
+        # The checkout of a pull request is the merge commit: its first parent is the base tip.
+        changed = subprocess.run(["git", "diff", "--name-only", f"{a.base_ref}^1", a.base_ref], capture_output=True, text=True, check=True).stdout.split()
+        run = any(fnmatch.fnmatchcase(f, g) for f in changed for g in globs)
+    print(f"run={'true' if run else 'false'}")
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(prog="ci-run")
+    s = p.add_subparsers(dest="cmd", required=True)
+    r = s.add_parser("run"); r.add_argument("stack"); r.add_argument("--dir", default="."); r.add_argument("--var", action="append")
+    r.add_argument("--only"); r.add_argument("--dry-run", action="store_true"); r.set_defaults(f=cmd_run)
+    u = s.add_parser("units"); u.add_argument("stack"); u.add_argument("--var", action="append"); u.set_defaults(f=cmd_units)
+    c = s.add_parser("scope"); c.add_argument("--paths", default=""); c.add_argument("--event"); c.add_argument("--base-ref", default="HEAD"); c.set_defaults(f=cmd_scope)
+    a = p.parse_args()
+    sys.exit(a.f(a))
+
+
+if __name__ == "__main__":
+    main()

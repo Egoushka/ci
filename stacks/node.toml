@@ -1,0 +1,26 @@
+# Defaults of the node stack, in the tcache unit form (docs/specs/2026-11-30-test-cache.md section 3). `ci-run` runs them; the
+# prover reads them to give a repo with no tests/units.toml of its own a unit per step. covers = ["**"] is the starting value
+# `tcache describe` narrows. A repo overrides a var (a caller input), never a unit.
+[vars]
+install_command = "npm ci"
+test_command = "npm test --if-present"
+build_command = "npm run build --if-present"
+
+[setup]
+run = ["{install_command}"]
+
+[[unit]]
+id = "node/test"
+lang = "node"
+run = "{test_command}"
+covers = ["**"]
+harness = ["package.json", "package-lock.json"]
+pure = true
+
+[[unit]]
+id = "node/build"
+lang = "node"
+run = "{build_command}"
+covers = ["**"]
+harness = ["package.json", "package-lock.json"]
+pure = true

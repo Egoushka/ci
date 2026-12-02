@@ -1,0 +1,151 @@
+# Machine-run proof of every reusable in this repo: each one is called from a fixture project, and the contract points
+# (path scoping, owner-PR gating, automerge no-op, release-please wiring) are asserted. `self-test` is the one aggregate check.
+name: self-test
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: self-test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint (pinned release, checksum verified)
+        env:
+          VERSION: "1.7.12"
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -eu
+          curl -fsSL -o "$RUNNER_TEMP/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -v
+
+  # One job per stack reusable. ci-ref is the commit under test, so the entrypoint is the one in this PR, not the v1 tag.
+  node:
+    uses: ./.github/workflows/node.yml
+    with:
+      working-directory: fixtures/node
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      run-on-owner-prs: true
+  go:
+    uses: ./.github/workflows/go.yml
+    with:
+      working-directory: fixtures/go
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      run-on-owner-prs: true
+  python:
+    uses: ./.github/workflows/python.yml
+    with:
+      working-directory: fixtures/python
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      run-on-owner-prs: true
+  rust:
+    uses: ./.github/workflows/rust.yml
+    with:
+      working-directory: fixtures/rust
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      run-on-owner-prs: true
+  dotnet:
+    uses: ./.github/workflows/dotnet.yml
+    with:
+      working-directory: fixtures/dotnet
+      dotnet-version: 8.0.x
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      run-on-owner-prs: true
+
+  # paths input: nothing changed under the glob, so the job must pass and report ran=false (pull requests only).
+  paths-nomatch:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/node.yml
+    with:
+      working-directory: fixtures/node
+      paths: no-such-directory/*
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      run-on-owner-prs: true
+  paths-nomatch-assert:
+    needs: paths-nomatch
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RAN: ${{ needs.paths-nomatch.outputs.ran }}
+        run: |
+          [ "$RAN" = false ] || { echo "::error::expected ran=false, got '$RAN'"; exit 1; }
+
+  # An owner PR without run-on-owner-prs is gated off: the job is skipped and spends no runner.
+  owner-gate:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/node.yml
+    with:
+      working-directory: fixtures/node
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  owner-gate-assert:
+    needs: owner-gate
+    if: github.event_name == 'pull_request' && !cancelled()
+    runs-on: ubuntu-latest
+    env:
+      RESULT: ${{ needs.owner-gate.result }}
+      FORK: ${{ github.event.pull_request.head.repo.fork }}
+      BOT: ${{ github.event.pull_request.user.type == 'Bot' }}
+    steps:
+      - run: |
+          # A fork or bot PR is not gated, so the job runs there; an owner PR is skipped.
+          if [ "$FORK" = true ] || [ "$BOT" = true ]; then want=success; else want=skipped; fi
+          [ "$RESULT" = "$want" ] || { echo "::error::owner-gate result '$RESULT', expected '$want'"; exit 1; }
+
+  agent-checks:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/agent-checks.yml
+
+  # A human's pull request must make the automerge job a no-op that spends no runner (job-level if).
+  automerge-noop:
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+    uses: ./.github/workflows/dependabot-automerge.yml
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+  automerge-noop-assert:
+    needs: automerge-noop
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && !cancelled()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.automerge-noop.result }}
+        run: |
+          [ "$RESULT" = skipped ] || { echo "::error::automerge ran for a human PR: result '$RESULT'"; exit 1; }
+
+  # release-please wiring with no write: GITHUB_TOKEN, no release and no pull request.
+  release-please-dry:
+    uses: ./.github/workflows/release-please.yml
+    with:
+      dry-run: true
+      release-type: simple
+
+  self-test:
+    if: always()
+    needs: [lint, unit, node, go, python, rust, dotnet, paths-nomatch-assert, owner-gate-assert, agent-checks, automerge-noop-assert, release-please-dry]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null

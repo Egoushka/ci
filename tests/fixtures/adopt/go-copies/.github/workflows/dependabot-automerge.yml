@@ -1,0 +1,7 @@
+name: dependabot-automerge
+on: pull_request
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    steps:
+      - run: while true; do sleep 30; done

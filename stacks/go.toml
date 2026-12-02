@@ -1,0 +1,19 @@
+# Defaults of the go stack (tcache unit form; see stacks/node.toml). vet first: it fails fast and costs the least.
+[vars]
+test_args = ""
+
+[[unit]]
+id = "go/vet"
+lang = "go"
+run = "go vet ./..."
+covers = ["**"]
+harness = ["go.mod", "go.sum"]
+pure = true
+
+[[unit]]
+id = "go/test"
+lang = "go"
+run = "go test {test_args} ./..."
+covers = ["**"]
+harness = ["go.mod", "go.sum"]
+pure = true

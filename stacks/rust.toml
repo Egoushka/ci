@@ -1,0 +1,19 @@
+# Defaults of the rust stack (tcache unit form; see stacks/node.toml). Build first: it fails fast before the tests.
+[vars]
+cargo_args = ""
+
+[[unit]]
+id = "rust/build"
+lang = "rust"
+run = "cargo build --locked {cargo_args}"
+covers = ["**"]
+harness = ["Cargo.toml", "Cargo.lock"]
+pure = true
+
+[[unit]]
+id = "rust/test"
+lang = "rust"
+run = "cargo test --locked {cargo_args}"
+covers = ["**"]
+harness = ["Cargo.toml", "Cargo.lock"]
+pure = true

@@ -1,0 +1,45 @@
+# Cut a release: tag vX.Y.Z (immutable by the tag ruleset), a GitHub release with generated notes, and the moving major tag vX
+# that callers pin. Run it from main after self-test is green on the commit.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semver tag to create, for example v1.0.0."
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version and that self-test passed on this commit
+        run: |
+          set -eu
+          [[ $VERSION =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like v1.2.3, got '$VERSION'"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::release from main, not $GITHUB_REF"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then echo "::error::$VERSION already exists; tags are never moved"; exit 1; fi
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/self-test.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq '.total_count')
+          [ "$ok" -gt 0 ] || { echo "::error::no successful self-test run on $GITHUB_SHA"; exit 1; }
+      - name: Release and move the major tag
+        run: |
+          set -eu
+          [[ $VERSION =~ ^(v[0-9]+)\. ]]; major=${BASH_REMATCH[1]}
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$major" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$major" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$major" -f sha="$GITHUB_SHA"
+          fi
+          echo "$VERSION released; $major now points at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,1 @@
+{"name":"fx","version":"1.0.0","scripts":{"test":"node -e \"process.exit(1+1===2?0:1)\""}}

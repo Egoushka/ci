@@ -1,0 +1,12 @@
+# Cut-down copy of the workspace repo contract: only what ci-adopt reads. Refresh it when the contract's [stack.*].ci or [ci] change.
+[stack.node]
+ci = "node"
+[stack.go]
+ci = "go"
+[stack.shell]
+ecosystems = []
+
+[ci]
+repo = "Egoushka/ci"
+ref = "v1"
+nightly = "17 3 * * *"

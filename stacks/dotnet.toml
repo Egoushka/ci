@@ -1,0 +1,25 @@
+# Defaults of the dotnet stack (tcache unit form; see stacks/node.toml). Restore is setup, not a unit: it reads the network.
+[vars]
+solution = ""
+configuration = "Release"
+warnaserror = "-warnaserror"
+test_args = ""
+
+[setup]
+run = ["dotnet restore {solution}"]
+
+[[unit]]
+id = "dotnet/build"
+lang = "dotnet"
+run = "dotnet build {solution} --no-restore -c {configuration} {warnaserror}"
+covers = ["**"]
+harness = ["global.json", "Directory.Build.props", "Directory.Packages.props"]
+pure = true
+
+[[unit]]
+id = "dotnet/test"
+lang = "dotnet"
+run = "dotnet test {solution} --no-build -c {configuration} {test_args}"
+covers = ["**"]
+harness = ["global.json", "Directory.Build.props", "Directory.Packages.props"]
+pure = true

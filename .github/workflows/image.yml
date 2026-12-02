@@ -1,11 +1,12 @@
 # Reusable image release for private repos: builds a Dockerfile on nickel and pushes it to ghcr.io (Home Forge, 2026-11-25).
 # The pool job has no docker and is one uid under gVisor, so the build runs on the rootless BuildKit at 10.221.0.4
 # (Egoushka/homelab stacks/ci-buildkit, docs/decisions/2026-11-25-ci-image-builder.md); this job is only the client.
-# runs-on is the repo variable CI_RUNS_ON (the nickel pool) and falls back to the pool, never to a hosted runner.
+# runs-on is the `runs-on` input, else the repo variable CI_RUNS_ON (the nickel pool), else the pool: never a hosted runner,
+# because the BuildKit address is reachable from nickel only (the default is the pool for that reason, not a preference).
 #
 #   jobs:
 #     release:
-#       uses: Egoushka/ci/.github/workflows/image.yml@v1
+#       uses: Egoushka/ci/.github/workflows/image.yml@v1   # or a full SHA, see README "Pin a caller"
 #       permissions: {contents: read, packages: write}
 #       with: {dockerfile: server/Dockerfile, version-file: server/package.json}
 #
@@ -36,6 +37,14 @@ on:
       push:
         type: boolean
         default: true
+      runs-on:
+        description: 'JSON for runs-on. Empty: the CI_RUNS_ON variable, else ["self-hosted","nickel"].'
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else 360, GitHub's own ceiling for a job (no value of ours).
+        type: number
+        default: 0
     outputs:
       digest:
         value: ${{ jobs.image.outputs.digest }}
@@ -45,8 +54,11 @@ permissions:
   contents: read
 jobs:
   image:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted","nickel"]') }}
-    timeout-minutes: 45
+    runs-on: ${{ fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '["self-hosted","nickel"]') }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-image-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name == 'pull_request' }}
     permissions:
       contents: read
       packages: write
