@@ -1,0 +1,15 @@
+# Defaults of the python stack (tcache unit form; see stacks/node.toml).
+[vars]
+install_command = 'python -m pip install -e ".[dev]" || python -m pip install -e .'
+test_command = "python -m pytest"
+
+[setup]
+run = ["{install_command}"]
+
+[[unit]]
+id = "python/test"
+lang = "python"
+run = "{test_command}"
+covers = ["**"]
+harness = ["pyproject.toml"]
+pure = true

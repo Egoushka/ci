@@ -1,0 +1,94 @@
+# Reusable release-please: keeps one pull request open that writes the CHANGELOG section from the Conventional Commit
+# titles; merging it creates the GitHub Release. The token is the release App's, not GITHUB_TOKEN: a pull request made
+# with GITHUB_TOKEN starts no workflow, so CI would never run on it. Missing credentials fail at once with the name of
+# what is missing (the old per-repo copies died inside create-github-app-token).
+#
+#   on: {push: {branches: [main]}}
+#   permissions: {contents: read}
+#   jobs:
+#     release-please:
+#       uses: Egoushka/ci/.github/workflows/release-please.yml@v1
+#       secrets: inherit        # RELEASE_APP_PRIVATE_KEY; the variable RELEASE_APP_ID is read from the caller repo
+name: release-please
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: 'JSON for runs-on. Empty: the CI_RUNS_ON variable, else ["ubuntu-latest"].'
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else 360, GitHub's own ceiling for a job (no value of ours).
+        type: number
+        default: 0
+      app-id:
+        description: "Release App id. Empty: the RELEASE_APP_ID variable of the calling repo."
+        type: string
+        default: ""
+      config-file:
+        description: "release-please config path. Empty: the action's default."
+        type: string
+        default: ""
+      manifest-file:
+        description: "release-please manifest path. Empty: the action's default."
+        type: string
+        default: ""
+      release-type:
+        description: release-please release type for a repo without a config file (simple, node, python, ...).
+        type: string
+        default: ""
+      dry-run:
+        description: Run with GITHUB_TOKEN and skip the release and the pull request (proves the wiring, changes nothing).
+        type: boolean
+        default: false
+    secrets:
+      RELEASE_APP_PRIVATE_KEY:
+        description: Private key of the release App.
+        required: false
+    outputs:
+      release-created:
+        description: "true when a release was created."
+        value: ${{ jobs.release-please.outputs.release_created }}
+      tag-name:
+        description: Tag of the release that was created.
+        value: ${{ jobs.release-please.outputs.tag_name }}
+permissions:
+  contents: read
+jobs:
+  release-please:
+    runs-on: ${{ fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-release-please-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - name: Check the release credentials
+        if: ${{ !inputs.dry-run }}
+        env:
+          APP_ID: ${{ inputs.app-id || vars.RELEASE_APP_ID }}
+          APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          missing=""
+          [ -n "$APP_ID" ] || missing="$missing the variable RELEASE_APP_ID (or the app-id input);"
+          [ -n "$APP_KEY" ] || missing="$missing the secret RELEASE_APP_PRIVATE_KEY (pass it, or use secrets: inherit);"
+          if [ -n "$missing" ]; then echo "::error::release-please needs$missing"; exit 1; fi
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        if: ${{ !inputs.dry-run }}
+        with:
+          app-id: ${{ inputs.app-id || vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: rp
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+          config-file: ${{ inputs.config-file }}
+          manifest-file: ${{ inputs.manifest-file }}
+          release-type: ${{ inputs.release-type }}
+          skip-github-release: ${{ inputs.dry-run }}
+          skip-github-pull-request: ${{ inputs.dry-run }}

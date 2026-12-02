@@ -1,0 +1,9 @@
+Bump foo from 1.0.0 to 1.0.1
+
+---
+updated-dependencies:
+- dependency-name: foo
+  dependency-version: 1.0.1
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+...

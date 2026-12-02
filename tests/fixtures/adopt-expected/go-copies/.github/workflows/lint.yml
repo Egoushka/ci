@@ -1,0 +1,7 @@
+name: lint
+on: [push, pull_request]
+jobs:
+  l:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo lint

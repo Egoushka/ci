@@ -1,0 +1,11 @@
+Bump the group with 2 updates
+
+---
+updated-dependencies:
+- dependency-name: a
+  dependency-version: 1.2.0
+  update-type: version-update:semver-minor
+- dependency-name: b
+  dependency-version: 3.0.0
+  update-type: version-update:semver-major
+...

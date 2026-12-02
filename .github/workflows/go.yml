@@ -1,33 +1,103 @@
-# Reusable CI for the "go" stack of the repo contract (Egoushka/workspace: docs/specs/2026-11-25-repo-contract.md).
-# Callers are rendered by `ws repos apply`; do not copy this file. PR gate: an owner PR is gated by the `fast-tier` status
-# `ws ship` posts, so the job runs only on fork and bot PRs, on workflow_dispatch (the merge train's train/* branch) and on
-# the nightly run. runs-on follows the repo variable CI_RUNS_ON (the nickel pool), never GitHub-hosted minutes on a private repo.
+# Reusable CI for the "go" stack of the repo contract. Contract and inputs: docs/contract.md. Callers are rendered by
+# `ci-adopt` / `ws repos apply`; do not copy this file, call it and pin the ref (README: "Pin a caller").
+# Gate: an owner PR is gated by the `fast-tier` status `ws ship` posts, so the job runs on fork and bot PRs, on
+# workflow_dispatch (the merge train), on push and on the nightly run; `run-on-owner-prs: true` runs it on every PR.
+# Runner: `runs-on` input, else the repo variable CI_RUNS_ON (the nickel pool), else GitHub-hosted. On the pool the package
+# managers already point at the ci-cache (runner entrypoint); elsewhere `cache` turns on the setup action's cache.
 name: go
 on:
   workflow_call:
     inputs:
       working-directory:
+        description: Directory of the project, relative to the repo root.
         type: string
         default: "."
+      runs-on:
+        description: 'JSON for runs-on, e.g. ["self-hosted","nickel"]. Empty: the CI_RUNS_ON variable, else ["ubuntu-latest"].'
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else 360, GitHub's own ceiling for a job (no value of ours).
+        type: number
+        default: 0
+      paths:
+        description: Newline-separated shell globs (`*` crosses `/`). On a pull request with no changed file matching one, the job passes without running. Empty runs always.
+        type: string
+        default: ""
+      cache:
+        description: Cache the package manager's downloads (restore and save).
+        type: boolean
+        default: true
+      ci-ref:
+        description: Ref of Egoushka/ci that supplies bin/ci-run and stacks/*.toml (the entrypoint the prover also runs). Pin it to the same ref or sha as the `uses:` line.
+        type: string
+        default: v1
+      constants-guard:
+        description: Run the constants guard on a pull request (fails on a bare threshold or timeout number in the diff).
+        type: boolean
+        default: true
+      run-on-owner-prs:
+        description: Also run on a pull request from the owner (normally gated by the fast-tier status).
+        type: boolean
+        default: false
+      go-version-file:
+        description: File setup-go reads the version from, relative to working-directory.
+        type: string
+        default: "go.mod"
+      test-args:
+        description: Extra arguments for `go test` (var test_args).
+        type: string
+        default: ""
+    outputs:
+      ran:
+        description: "true when the job ran its steps, false when `paths` matched nothing, empty when the job was skipped."
+        value: ${{ jobs.go.outputs.ran }}
 permissions:
   contents: read
 jobs:
   go:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork || github.event.pull_request.user.type == 'Bot'
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
-    timeout-minutes: 30
+    if: inputs.run-on-owner-prs || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork || github.event.pull_request.user.type == 'Bot'
+    runs-on: ${{ fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-go-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.working-directory }}-${{ inputs.paths }}-${{ inputs.run-on-owner-prs }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      ran: ${{ steps.scope.outputs.run }}
     defaults:
       run:
+        shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: github.event_name == 'pull_request'
-        uses: Egoushka/ci/.github/actions/constants-guard@v1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+          fetch-depth: ${{ inputs.paths != '' && 2 || 1 }}
+      - name: Fetch the shared entrypoint (Egoushka/ci)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: ${{ inputs.working-directory }}/go.mod
-          cache: false
-      - run: go vet ./...
-      - run: go test ./...
+          repository: Egoushka/ci
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-tools
+          persist-credentials: false
+      - id: scope
+        name: Scope (paths input)
+        env:
+          PATHS: ${{ inputs.paths }}
+        run: |
+          "$GITHUB_WORKSPACE/.ci-tools/bin/ci-run" scope --paths "$PATHS" --base-ref HEAD >> "$GITHUB_OUTPUT"
+          if ! grep -qx 'run=true' "$GITHUB_OUTPUT"; then echo "No changed file matches the paths input; nothing to run." >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: steps.scope.outputs.run == 'true' && inputs.constants-guard && github.event_name == 'pull_request'
+        uses: Egoushka/ci/.github/actions/constants-guard@v1
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.working-directory }}/${{ inputs.go-version-file }}
+          cache: ${{ inputs.cache }}
+          cache-dependency-path: ${{ inputs.working-directory }}/go.sum
+      - if: steps.scope.outputs.run == 'true'
+        name: Run the go units (stacks/go.toml)
+        env:
+          TEST_ARGS: ${{ inputs.test-args }}
+        run: |
+          "$GITHUB_WORKSPACE/.ci-tools/bin/ci-run" run go --dir . --var test_args="$TEST_ARGS"

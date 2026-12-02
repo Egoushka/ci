@@ -1,0 +1,47 @@
+# Reusable agent-checks: flags the lines a pull request adds that look like agent smells (skipped tests, empty catches,
+# silenced warnings, stubs, tests without assertions). Tool: https://github.com/Egoushka/agent-checks (public).
+# The checker is pinned in this file because `uses:` takes no expression; a new agent-checks release is a new release of this repo.
+#
+#   on: pull_request
+#   permissions: {contents: read}
+#   jobs:
+#     agent-checks:
+#       uses: Egoushka/ci/.github/workflows/agent-checks.yml@v1
+name: agent-checks
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: 'JSON for runs-on. Empty: the CI_RUNS_ON variable, else ["ubuntu-latest"].'
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else 360, GitHub's own ceiling for a job (no value of ours).
+        type: number
+        default: 0
+      base:
+        description: "Ref to diff against; 'auto' uses the PR merge commit's first parent."
+        type: string
+        default: auto
+      skip-owner-prs:
+        description: Skip a pull request from the owner (it is gated by the fast-tier status), as the stack workflows do.
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  agent-checks:
+    if: github.event_name == 'pull_request' && (!inputs.skip-owner-prs || github.event.pull_request.head.repo.fork || github.event.pull_request.user.type == 'Bot')
+    runs-on: ${{ fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-agent-checks-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: Egoushka/agent-checks@v0.1.6
+        with:
+          base: ${{ inputs.base }}

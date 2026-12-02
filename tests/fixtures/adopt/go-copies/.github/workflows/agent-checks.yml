@@ -1,0 +1,7 @@
+name: agent-checks
+on: pull_request
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo copy

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""ci-adopt: rewrite a repo's .github/workflows so they call the reusables of Egoushka/ci, per the repo contract.
+
+  ci-adopt REPO_PATH [--stack S] [--contract FILE] [--write]
+
+Dry run by default: prints what would change as a diff and exits 0. --write writes the files. It touches only:
+  ci.yml                    the stack caller, byte for byte what `ws repos apply` renders (stack.<s>.ci of the contract)
+  dependabot-automerge.yml  when the repo has one: replaced by the event-driven caller
+  agent-checks.yml          when the repo has one: replaced by the caller
+  release-please.yml        when the repo has one: replaced by the caller
+Any other workflow stays as it is. Stdlib only.
+"""
+import argparse, difflib, re, sys, tomllib
+from pathlib import Path
+
+STACK_FILES = [("dotnet", ("*.sln", "*.csproj", "global.json")), ("rust", ("Cargo.toml",)), ("go", ("go.mod",)),
+               ("node", ("package.json",)), ("python", ("pyproject.toml", "setup.py", "requirements.txt"))]
+
+
+def find_contract(repo, given):
+    if given:
+        return Path(given)
+    for d in [repo.resolve(), *repo.resolve().parents]:
+        c = d / "context/repo-contract/contract.toml"
+        if c.is_file():
+            return c
+    sys.exit("ci-adopt: no contract.toml found above the repo; pass --contract FILE")
+
+
+def detect_stack(repo):
+    for stack, pats in STACK_FILES:
+        if any(next(repo.glob(p), None) or next(repo.glob("*/" + p), None) for p in pats):
+            return stack
+    return None
+
+
+def render_ci(stack, contract):
+    c = contract["ci"]
+    # Same text as render_ci in the workspace's bin/ws-repos.py, so `ws repos apply` finds nothing to change.
+    return (f"# Rendered by `ws repos apply` from the repo contract (stack {stack}); change repos.toml or the contract, not this file.\n"
+            f"name: ci\non:\n  pull_request:\n  workflow_dispatch:\n  schedule:\n    - cron: \"{c['nightly']}\"\n"
+            f"permissions:\n  contents: read\nconcurrency:\n  group: ci-${{{{ github.ref }}}}\n  cancel-in-progress: ${{{{ github.event_name == 'pull_request' }}}}\n"
+            f"jobs:\n  ci:\n    uses: {c['repo']}/.github/workflows/{contract['stack'][stack]['ci']}.yml@{c['ref']}\n")
+
+
+def pr_workflow_names(wf_dir, skip):
+    """Names of the workflows (other than skip) that run on a pull request: what the automerge workflow waits for."""
+    names = []
+    for f in sorted(wf_dir.glob("*.y*ml")):
+        if f.name in skip:
+            continue
+        t = f.read_text()
+        m = re.search(r"^name:\s*['\"]?([^'\"\n#]+?)['\"]?\s*(#.*)?$", t, re.M)
+        if m and re.search(r"^on:\s*(\[.*\bpull_request\b.*\]|pull_request\s*)$|^\s+pull_request(_target)?:", t, re.M):
+            names.append(m.group(1).strip())
+    return names
+
+
+def automerge(c, names):
+    wf = ", ".join(names) if names else "ci"
+    return (f"# Calls the reusable in {c['repo']}; change inputs there, not copies of the logic here (docs/contract.md).\n"
+            f"name: dependabot-automerge\non:\n  pull_request:\n    types: [opened, synchronize, reopened]\n  workflow_run:\n    workflows: [{wf}]\n    types: [completed]\n"
+            f"permissions:\n  contents: write\n  pull-requests: write\n  checks: read\n  statuses: read\n"
+            f"jobs:\n  automerge:\n    uses: {c['repo']}/.github/workflows/dependabot-automerge.yml@{c['ref']}\n    secrets: inherit\n")
+
+
+def agent_checks(c):
+    return (f"# Calls the reusable in {c['repo']} (docs/contract.md).\n"
+            f"name: agent-checks\non:\n  pull_request:\npermissions:\n  contents: read\n"
+            f"jobs:\n  agent-checks:\n    uses: {c['repo']}/.github/workflows/agent-checks.yml@{c['ref']}\n")
+
+
+def release_please(c):
+    return (f"# Calls the reusable in {c['repo']} (docs/contract.md).\n"
+            f"name: release-please\non:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n"
+            f"jobs:\n  release-please:\n    uses: {c['repo']}/.github/workflows/release-please.yml@{c['ref']}\n    secrets: inherit\n")
+
+
+def plan(repo, stack, contract):
+    wf = repo / ".github/workflows"
+    c = contract["ci"]
+    out, notes = {}, []
+    stack = stack or detect_stack(repo)
+    if stack and contract.get("stack", {}).get(stack, {}).get("ci"):
+        out["ci.yml"] = render_ci(stack, contract)
+    else:
+        notes.append(f"stack {stack or 'not detected'}: no reusable in the contract, ci.yml left alone")
+    if (wf / "agent-checks.yml").is_file():
+        out["agent-checks.yml"] = agent_checks(c)
+    if (wf / "release-please.yml").is_file():
+        out["release-please.yml"] = release_please(c)
+    if (wf / "dependabot-automerge.yml").is_file():
+        names = pr_workflow_names(wf, {"dependabot-automerge.yml", *out})   # the rewritten callers are added below
+        for f, n in (("ci.yml", "ci"), ("agent-checks.yml", "agent-checks")):
+            if f in out and n not in names:
+                names.append(n)
+        out["dependabot-automerge.yml"] = automerge(c, names)
+    return out, notes
+
+
+def main():
+    p = argparse.ArgumentParser(prog="ci-adopt", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("repo"); p.add_argument("--stack"); p.add_argument("--contract"); p.add_argument("--write", action="store_true")
+    a = p.parse_args()
+    repo = Path(a.repo)
+    if not repo.is_dir():
+        sys.exit(f"ci-adopt: {repo} is not a directory")
+    contract = tomllib.loads(find_contract(repo, a.contract).read_text())
+    files, notes = plan(repo, a.stack, contract)
+    wf = repo / ".github/workflows"
+    changed = 0
+    for name, text in sorted(files.items()):
+        path = wf / name
+        old = path.read_text() if path.is_file() else None
+        if old == text:
+            print(f"unchanged {path.relative_to(repo)}")
+            continue
+        changed += 1
+        print(f"{'update' if old is not None else 'create'} {path.relative_to(repo)}")
+        if not a.write:
+            sys.stdout.writelines(difflib.unified_diff((old or "").splitlines(True), text.splitlines(True), f"a/{name}", f"b/{name}"))
+        else:
+            wf.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+    for n in notes:
+        print(f"note: {n}")
+    print(f"{'wrote' if a.write else 'dry run:'} {changed} file(s) {'changed' if a.write else 'would change'}")
+
+
+if __name__ == "__main__":
+    main()
