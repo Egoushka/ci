@@ -19,6 +19,11 @@ NAMES = r"(?:timeout|_ms|_msec|_secs?|_s|_sec|max|min|limit|cap|threshold|interv
 # a name that carries a tuning word, assigned or passed a literal that is not 0/1/-1 (those are structure, not tuning)
 ASSIGN = re.compile(rf"(?i)\b\w*{NAMES}\w*\s*(?:=|:|=>)\s*(-?\d[\d_]*(?:\.\d+)?)\b")
 CALL = re.compile(r"(?i)\b(?:setTimeout|setInterval|sleep|timeout|Duration|FromSeconds|FromMilliseconds)\s*\(\s*(?:[^,()]+,\s*)?(\d[\d_]*(?:\.\d+)?)\b")
+_N = r"-?\d[\d_]*(?:\.\d+)?"
+# An I/O or subprocess timeout is a call argument or an options-object key (`run(cmd, timeout=10)`, `{ timeout: 5000 }`,
+# `AbortSignal.timeout(3000)`, `sock.settimeout(5)`, a lowercase `timeout=10,` argument on its own line): it bounds one external call, it is not
+# a design threshold. A named constant (`TIMEOUT_MS = 30000`), retries, sleeps and intervals still need a registry or derive reference.
+IO_TIMEOUT = re.compile(rf"(?<=[(,{{])(\s*)[a-z_]*timeout\w*\s*[=:]\s*{_N}\b(?=\s*[,)}}])|\b(?:AbortSignal\.timeout|settimeout|setdefaulttimeout)\s*\(\s*{_N}\s*\)|^(\s*)[a-z_]*timeout\w*\s*[=:]\s*{_N}\s*[,)]\s*$")
 MARK = re.compile(r"STARTING VALUES?")
 SNAP = re.compile(r"(?<![\w./-])(?:~?\d[\d,]*(?:\.\d+)?\s?(?:%|k\b|ms\b|min\b|hours?\b|days?\b|repos?\b|sessions?\b|PRs?\b|files?\b|tokens?\b|MB\b|GB\b|lines?\b|items?\b))")
 REF = re.compile(r"registry:\s*\w+|derive:")
@@ -54,6 +59,7 @@ def hits_in(path, line):
     """Reasons this line is a bare number, empty when it is fine."""
     out = []
     if path.endswith(CODE):
+        line = IO_TIMEOUT.sub(" ", line)
         for rx in (ASSIGN, CALL):
             for m in rx.finditer(line):
                 if m.group(1) not in TRIVIAL:
