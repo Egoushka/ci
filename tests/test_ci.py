@@ -1,5 +1,5 @@
 """Fast tier of Egoushka/ci: python3 -m unittest discover -s tests (stdlib only, no network)."""
-import json, os, re, subprocess, sys, tempfile, tomllib, unittest
+import json, os, re, subprocess, tempfile, tomllib, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent

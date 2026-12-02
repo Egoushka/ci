@@ -106,7 +106,7 @@ jobs:
         run: |
           # Dependabot writes one update-type per dependency into its commit message; a group has several.
           msg=$(cat "$COMMITS_FILE")
-          types=$(grep -E '^[[:space:]]*update-type:' <<<"$msg" | sed 's/.*update-type:[[:space:]]*//' | sort -u || true)
+          types=$(sed -n 's/^[[:space:]]*update-type:[[:space:]]*//p' <<<"$msg" | sort -u)
           allowed=$(tr ',' '\n' <<<"$UPDATE_TYPES" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d;s/^/version-update:semver-/')
           zero_minor=$(awk '
             /dependency-version:/ { v = $2; gsub(/"/, "", v) }
