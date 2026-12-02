@@ -23,6 +23,11 @@ MARK = re.compile(r"STARTING VALUES?")
 SNAP = re.compile(r"(?<![\w./-])(?:~?\d[\d,]*(?:\.\d+)?\s?(?:%|k\b|ms\b|min\b|hours?\b|days?\b|repos?\b|sessions?\b|PRs?\b|files?\b|tokens?\b|MB\b|GB\b|lines?\b|items?\b))")
 REF = re.compile(r"registry:\s*\w+|derive:")
 TRIVIAL = {"0", "1", "-1", "0.0", "1.0"}
+_N = r"-?\d[\d_]*(?:\.\d+)?"
+# derive: the deadline of one external call, set where the call is made, passed as a keyword or an option (`run(cmd, timeout=N)`,
+# `{ timeout: N }`, `AbortSignal.timeout(N)`, `sock.settimeout(N)`, a lowercase `timeout=N,` line of its own). It is not a design threshold.
+# A named constant (`TIMEOUT_MS = N`), retries, sleeps and intervals still need a registry or derive reference.
+IO_TIMEOUT = re.compile(rf"(?<=[(,{{])(\s*)[a-z_]*timeout\w*\s*[=:]\s*{_N}\b(?=\s*[,)}}])|\b(?:AbortSignal\.timeout|settimeout|setdefaulttimeout)\s*\(\s*{_N}\s*\)|^(\s*)[a-z_]*timeout\w*\s*[=:]\s*{_N}\s*[,)]\s*$")
 
 
 def load():
@@ -54,6 +59,7 @@ def hits_in(path, line):
     """Reasons this line is a bare number, empty when it is fine."""
     out = []
     if path.endswith(CODE):
+        line = IO_TIMEOUT.sub(" ", line)
         for rx in (ASSIGN, CALL):
             for m in rx.finditer(line):
                 if m.group(1) not in TRIVIAL:
