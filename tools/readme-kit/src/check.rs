@@ -67,7 +67,7 @@ impl Doc {
                         None => break,
                     }
                 } else {
-                    match rest.find("<!--") {
+                    match find_outside_code(rest, "<!--") {
                         Some(o) => {
                             out.push_str(&rest[..o]);
                             rest = &rest[o + 4..];
@@ -260,17 +260,30 @@ pub fn check(doc: &Doc, m: &Manifest, repo: &Path) -> Vec<Finding> {
     let text = prose.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
 
     // hero: the generated banner, first thing on the page, both themes.
-    // The first block (up to a blank line) holds the banner and nothing a reader would read besides it.
-    let first: Vec<&str> = prose
-        .iter()
-        .map(|(_, l)| *l)
-        .skip_while(|l| l.trim().is_empty())
-        .take_while(|l| !l.trim().is_empty())
-        .collect();
-    let first = first.join("\n");
+    // The first blocks up to and including the banner's hold nothing a reader would read: wrapper tags at most, no code.
+    let mut first = String::new();
+    let mut code = false;
+    for (k, l) in doc.kinds.iter().zip(&doc.shown) {
+        match k {
+            Line::Comment => continue,
+            Line::Prose if l.trim().is_empty() => {
+                if first.contains("<picture") || !plain_words(&first).trim().is_empty() || code {
+                    break;
+                }
+                continue;
+            }
+            Line::Prose => {}
+            _ => code = true,
+        }
+        first.push_str(l);
+        first.push('\n');
+    }
     if !text.contains(&banner_html(m)) {
         out.push(f("hero", "the banner block differs from the generated one; paste `readme-kit snippet banner`"));
-    } else if !first.contains(&banner_html(m)) || !plain_words(&first.replace(&banner_html(m), "")).trim().is_empty() {
+    } else if code
+        || !first.contains(&banner_html(m))
+        || !plain_words(&first.replace(&banner_html(m), "")).trim().is_empty()
+    {
         out.push(f("hero", "the banner comes first, with nothing to read before it or beside it"));
     }
 
@@ -328,10 +341,11 @@ pub fn check(doc: &Doc, m: &Manifest, repo: &Path) -> Vec<Finding> {
     }
 
     // help: a stranger can ask, report and see how a bug report should look.
-    let help = section_text(doc, "help and feedback");
+    let help = strip_inline_code(&section_text(doc, "help and feedback"));
     let linked =
         help.lines().flat_map(|l| line_targets(l, false)).any(|t| t.contains("/issues") || t.contains("/discussions"));
-    if !help.is_empty() && !linked {
+    let has_help = doc.headings().iter().any(|(l, h)| *l == 2 && h.eq_ignore_ascii_case("help and feedback"));
+    if has_help && !linked {
         out.push(f("help", "`## Help and feedback` links the repo's issues or discussions"));
     }
 
@@ -400,6 +414,26 @@ pub fn check(doc: &Doc, m: &Manifest, repo: &Path) -> Vec<Finding> {
         out.push(f("help", "the profile links the site"));
     }
     out
+}
+
+/// Byte offset of `pat` outside inline code spans on one line.
+fn find_outside_code(l: &str, pat: &str) -> Option<usize> {
+    let mut tick = false;
+    for (i, c) in l.char_indices() {
+        if c == '`' {
+            tick = !tick;
+        } else if !tick && l[i..].starts_with(pat) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn strip_inline_code(s: &str) -> String {
+    s.lines()
+        .map(|l| l.split('`').enumerate().filter(|(i, _)| i % 2 == 0).map(|(_, p)| p).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn next_tag(l: &str, from: usize) -> Option<usize> {
@@ -726,5 +760,23 @@ mod tests {
             "## Quickstart\n\n```console\n$ cat <<EOF > note.txt\n> hello\n> EOF\n$ false\nout\n> not a prompt\n```\n",
         );
         assert_eq!(quickstart_script(&d), "set -euxo pipefail\ncat <<EOF > note.txt\nhello\nEOF\nfalse\n");
+    }
+
+    #[test]
+    fn code_before_the_banner_fails_and_a_wrapper_passes() {
+        let m = manifest("tool");
+        let g = good(&m);
+        assert_eq!(rules(&format!("```text\nBuy my course!\n```\n\n{g}"), &m), vec!["hero"]);
+        assert!(rules(&format!("<div align=\"center\">\n\n{g}"), &m).is_empty());
+    }
+
+    #[test]
+    fn a_comment_marker_in_inline_code_is_text() {
+        let m = manifest("tool");
+        let g = good(&m);
+        assert!(rules(&g.replace("A.", "Write `<!--` markers."), &m).is_empty());
+        assert_eq!(rules(&g.replace("A.", "Put `<!--` blazing `-->` here."), &m), vec!["words"]);
+        let help = g.replace("[Issues](https://github.com/o/x/issues)", "`[Issues](https://github.com/o/x/issues)`");
+        assert_eq!(rules(&help, &m), vec!["help"]);
     }
 }
