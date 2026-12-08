@@ -5,6 +5,9 @@ use std::path::Path;
 
 pub struct Doc {
     pub lines: Vec<String>,
+    /// Each line as GitHub shows it: HTML comments cut out of prose; code as is.
+    shown: Vec<String>,
+    kinds: Vec<Line>,
 }
 
 #[derive(Debug, Clone)]
@@ -27,58 +30,72 @@ enum Line {
 
 impl Doc {
     pub fn new(text: &str) -> Doc {
-        Doc { lines: text.lines().map(str::to_string).collect() }
-    }
-
-    /// What each line is, as GitHub renders it: fenced code, an HTML comment, or prose. A line that holds a whole
-    /// comment and text besides stays prose.
-    fn kinds(&self) -> Vec<Line> {
-        let mut out = Vec::with_capacity(self.lines.len());
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let mut kinds = Vec::with_capacity(lines.len());
+        let mut shown = Vec::with_capacity(lines.len());
         let mut fence: Option<String> = None;
         let mut comment = false;
-        for l in &self.lines {
+        for l in &lines {
             let t = l.trim_start();
             if let Some(f) = &fence {
                 let closes =
                     t.starts_with(f.as_str()) && t.trim_start_matches(f.chars().next().unwrap()).trim().is_empty();
-                out.push(if closes { Line::Fence } else { Line::Code });
+                kinds.push(if closes { Line::Fence } else { Line::Code });
+                shown.push(l.clone());
                 if closes {
                     fence = None;
                 }
                 continue;
             }
-            if comment {
-                comment = !l.contains("-->");
-                out.push(Line::Comment);
-                continue;
-            }
-            if t.starts_with("```") || t.starts_with("~~~") {
+            if !comment && (t.starts_with("```") || t.starts_with("~~~")) {
                 let ch = t.chars().next().unwrap();
                 fence = Some(t.chars().take_while(|c| *c == ch).collect());
-                out.push(Line::Fence);
+                kinds.push(Line::Fence);
+                shown.push(l.clone());
                 continue;
             }
-            if let Some(rest) = t.strip_prefix("<!--") {
-                match rest.find("-->") {
-                    None => {
-                        comment = true;
-                        out.push(Line::Comment);
+            // Cut every comment, whole or part of the line; one left open runs on to the next line.
+            let mut out = String::new();
+            let mut rest = l.as_str();
+            loop {
+                if comment {
+                    match rest.find("-->") {
+                        Some(e) => {
+                            rest = &rest[e + 3..];
+                            comment = false;
+                        }
+                        None => break,
                     }
-                    Some(e) if rest[e + 3..].trim().is_empty() => out.push(Line::Comment),
-                    Some(_) => out.push(Line::Prose),
+                } else {
+                    match rest.find("<!--") {
+                        Some(o) => {
+                            out.push_str(&rest[..o]);
+                            rest = &rest[o + 4..];
+                            comment = true;
+                        }
+                        None => {
+                            out.push_str(rest);
+                            break;
+                        }
+                    }
                 }
-                continue;
             }
-            out.push(Line::Prose);
+            let hidden = out.trim().is_empty() && !l.trim().is_empty();
+            kinds.push(if hidden { Line::Comment } else { Line::Prose });
+            shown.push(out);
         }
-        out
+        Doc { lines, shown, kinds }
+    }
+
+    fn kinds(&self) -> Vec<Line> {
+        self.kinds.clone()
     }
 
     /// Lines GitHub shows as prose (not code, not comments), with their index.
     fn prose(&self) -> Vec<(usize, &str)> {
         self.kinds()
             .into_iter()
-            .zip(&self.lines)
+            .zip(&self.shown)
             .enumerate()
             .filter(|(_, (k, _))| *k == Line::Prose)
             .map(|(i, (_, l))| (i, l.as_str()))
@@ -94,8 +111,12 @@ impl Doc {
         let l = &l[lead..];
         let hashes = l.chars().take_while(|c| *c == '#').count();
         let rest = &l[hashes..];
-        (hashes > 0 && hashes <= 6 && (rest.is_empty() || rest.starts_with([' ', '\t'])))
-            .then(|| (hashes, rest.trim().trim_end_matches('#').trim().to_string()))
+        (hashes > 0 && hashes <= 6 && (rest.is_empty() || rest.starts_with([' ', '\t']))).then(|| {
+            let t = rest.trim();
+            let body = t.trim_end_matches('#');
+            let text = if body.len() < t.len() && (body.is_empty() || body.ends_with([' ', '\t'])) { body } else { t };
+            (hashes, text.trim().to_string())
+        })
     }
 
     /// `(level, text)` of each ATX heading outside code and comments.
@@ -108,7 +129,7 @@ impl Doc {
         let mut cur = String::new();
         self.kinds()
             .into_iter()
-            .zip(&self.lines)
+            .zip(&self.shown)
             .map(|(k, l)| {
                 if k == Line::Prose
                     && let Some((lvl, t)) = Doc::heading(l)
@@ -148,29 +169,33 @@ impl Doc {
 
     /// Text of every `src`, `srcset` and markdown link or image target.
     fn targets(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for (_, l) in self.prose() {
-            for attr in ["src=\"", "srcset=\"", "href=\""] {
-                let mut rest = l;
-                while let Some(i) = rest.find(attr) {
-                    rest = &rest[i + attr.len()..];
-                    if let Some(j) = rest.find('"') {
-                        out.push(rest[..j].to_string());
-                        rest = &rest[j..];
-                    }
-                }
-            }
-            let mut rest = l;
-            while let Some(i) = rest.find("](") {
-                rest = &rest[i + 2..];
-                if let Some(j) = rest.find(')') {
-                    out.push(rest[..j].split_whitespace().next().unwrap_or("").to_string());
-                    rest = &rest[j..];
-                }
+        self.prose().into_iter().flat_map(|(_, l)| line_targets(l, true)).collect()
+    }
+}
+
+/// Link targets on a line: `href` and markdown `](…)`, and with `src` also `src` and `srcset`.
+fn line_targets(l: &str, src: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let attrs: &[&str] = if src { &["src=\"", "srcset=\"", "href=\""] } else { &["href=\""] };
+    for attr in attrs {
+        let mut rest = l;
+        while let Some(i) = rest.find(attr) {
+            rest = &rest[i + attr.len()..];
+            if let Some(j) = rest.find('"') {
+                out.push(rest[..j].to_string());
+                rest = &rest[j..];
             }
         }
-        out
     }
+    let mut rest = l;
+    while let Some(i) = rest.find("](") {
+        rest = &rest[i + 2..];
+        if let Some(j) = rest.find(')') {
+            out.push(rest[..j].split_whitespace().next().unwrap_or("").to_string());
+            rest = &rest[j..];
+        }
+    }
+    out
 }
 
 pub struct Finding {
@@ -235,13 +260,18 @@ pub fn check(doc: &Doc, m: &Manifest, repo: &Path) -> Vec<Finding> {
     let text = prose.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
 
     // hero: the generated banner, first thing on the page, both themes.
-    let first = prose.iter().map(|(_, l)| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
-    let opens = ["<picture>", "<a ", "<p>", "<p ", "<div>", "<div "].iter().any(|o| first.starts_with(o));
-    if !opens {
-        out.push(f("hero", "the README opens with the banner <picture> (`readme-kit snippet banner` prints it)"));
-    }
+    // The first block (up to a blank line) holds the banner and nothing a reader would read besides it.
+    let first: Vec<&str> = prose
+        .iter()
+        .map(|(_, l)| *l)
+        .skip_while(|l| l.trim().is_empty())
+        .take_while(|l| !l.trim().is_empty())
+        .collect();
+    let first = first.join("\n");
     if !text.contains(&banner_html(m)) {
         out.push(f("hero", "the banner block differs from the generated one; paste `readme-kit snippet banner`"));
+    } else if !first.contains(&banner_html(m)) || !plain_words(&first.replace(&banner_html(m), "")).trim().is_empty() {
+        out.push(f("hero", "the banner comes first, with nothing to read before it or beside it"));
     }
 
     // promise: the manifest's one line is the first paragraph after the hero and badges.
@@ -298,8 +328,10 @@ pub fn check(doc: &Doc, m: &Manifest, repo: &Path) -> Vec<Finding> {
     }
 
     // help: a stranger can ask, report and see how a bug report should look.
-    let help = section_text(doc, "help and feedback").to_lowercase();
-    if !help.is_empty() && !help.contains("/issues") && !help.contains("/discussions") {
+    let help = section_text(doc, "help and feedback");
+    let linked =
+        help.lines().flat_map(|l| line_targets(l, false)).any(|t| t.contains("/issues") || t.contains("/discussions"));
+    if !help.is_empty() && !linked {
         out.push(f("help", "`## Help and feedback` links the repo's issues or discussions"));
     }
 
@@ -307,15 +339,19 @@ pub fn check(doc: &Doc, m: &Manifest, repo: &Path) -> Vec<Finding> {
     // An <img> counts as linked while an <a href> is open around it, across lines.
     let mut open_links = 0usize;
     for (i, l) in &prose {
+        if l.trim().is_empty() {
+            // An HTML block ends at a blank line; a link left open does not reach past it.
+            open_links = 0;
+        }
         let mut at = 0;
         while let Some(p) = next_tag(l, at) {
             let end = l[p..].find('>').map(|e| p + e + 1).unwrap_or(l.len());
             let tag = l[p..end].to_lowercase();
-            if tag.starts_with("<a ") || tag == "<a>" {
+            if tag.starts_with("<a ") && tag.contains("href=") {
                 open_links += 1;
             } else if tag.starts_with("</a") {
                 open_links = open_links.saturating_sub(1);
-            } else if tag.starts_with("<img") && is_badge(&tag) && open_links == 0 {
+            } else if tag.starts_with("<img") && is_badge(&tag) && open_links == 0 && !l[..p].ends_with('[') {
                 out.push(f(
                     "badges",
                     format!("line {}: a badge links to what it measures (wrap it in <a href>)", i + 1),
@@ -383,7 +419,7 @@ fn plain_words(l: &str) -> String {
         match c {
             '`' => code = !code,
             _ if code => {}
-            '<' => {
+            '<' if chars.peek().is_some_and(|d| d.is_ascii_alphabetic() || *d == '/' || *d == '!') => {
                 for d in chars.by_ref() {
                     if d == '>' {
                         break;
@@ -411,9 +447,9 @@ pub fn section_text(doc: &Doc, name: &str) -> String {
     let name = name.to_lowercase();
     let kinds = doc.kinds();
     let mut out = String::new();
-    for ((l, sec), k) in doc.lines.iter().zip(doc.sections()).zip(kinds) {
-        if sec == name && k != Line::Comment && !(k == Line::Prose && Doc::heading(l).is_some_and(|(lvl, _)| lvl == 2))
-        {
+    // Prose only: a link shown in a code block is an example, not a way to reach anyone.
+    for ((l, sec), k) in doc.shown.iter().zip(doc.sections()).zip(kinds) {
+        if sec == name && k == Line::Prose && Doc::heading(l).is_none_or(|(lvl, _)| lvl != 2) {
             out.push_str(l);
             out.push('\n');
         }
@@ -428,9 +464,20 @@ pub fn quickstart_script(doc: &Doc) -> String {
     for b in doc.blocks().into_iter().filter(|b| b.section == "quickstart" && is_shell(&b.lang)) {
         if b.lang == "console" {
             // A command ending in `\` goes on to the next line, which carries no prompt.
+            // So does any `> ` line straight after a command: the shell's PS2, inside a heredoc or an open quote.
             let mut more = false;
+            let mut after_cmd = false;
             for l in b.body.lines() {
-                let cmd = if more { Some(l) } else { l.strip_prefix("$ ") };
+                let cmd = if more {
+                    Some(l)
+                } else if let Some(c) = l.strip_prefix("$ ") {
+                    Some(c)
+                } else if after_cmd {
+                    l.strip_prefix("> ").or((l == ">").then_some(""))
+                } else {
+                    None
+                };
+                after_cmd = cmd.is_some();
                 if let Some(c) = cmd {
                     s.push_str(c);
                     s.push('\n');
@@ -619,5 +666,65 @@ mod tests {
     fn quickstart_script_follows_console_continuations() {
         let d = Doc::new("## Quickstart\n\n```console\n$ echo a \\\n  b\na b\n```\n");
         assert_eq!(quickstart_script(&d), "set -euxo pipefail\necho a \\\n  b\n");
+    }
+
+    #[test]
+    fn hero_has_nothing_to_read_before_it() {
+        let m = manifest("tool");
+        let g = good(&m);
+        assert!(rules(&format!("<p>Buy my course!</p>\n\n{g}"), &m).contains(&"hero"));
+        assert!(rules(&format!("<div>Sponsored</div>\n{g}"), &m).contains(&"hero"));
+        assert!(rules(&format!("<p align=\"center\">\n{g}"), &m).is_empty());
+    }
+
+    #[test]
+    fn help_counts_only_shown_links() {
+        let m = manifest("tool");
+        let g = good(&m);
+        for hidden in [
+            "<!-- [Issues](https://github.com/o/x/issues) --> Ask me.",
+            "Ask me. <!--\n[Issues](https://github.com/o/x/issues)\n-->",
+            "```md\n[Issues](https://github.com/o/x/issues)\n```",
+            "Ask at github.com/o/x/issues.",
+        ] {
+            assert_eq!(
+                rules(&g.replace("[Issues](https://github.com/o/x/issues)", hidden), &m),
+                vec!["help"],
+                "{hidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn badge_links_need_an_href_and_end_at_a_blank_line() {
+        let m = manifest("tool");
+        let g = good(&m);
+        let no_href = g.replace("<a href=\"https://github.com/o/x/actions\">", "<a>");
+        assert_eq!(rules(&no_href, &m), vec!["badges"]);
+        let stray = format!(
+            "{}\n<img src=\"https://img.shields.io/x\">\n",
+            g.replace("## What it does\n", "<a href=\"https://x.org\">\n\n## What it does\n")
+        );
+        assert_eq!(rules(&stray, &m), vec!["badges"]);
+        assert!(rules(&format!("{g}\n[<img src=\"https://img.shields.io/x\">](https://x.org)\n"), &m).is_empty());
+    }
+
+    #[test]
+    fn a_lone_angle_bracket_does_not_hide_words() {
+        let m = manifest("tool");
+        assert_eq!(rules(&good(&m).replace("A.", "If 1 < 2 it is blazing fast."), &m), vec!["words"]);
+    }
+
+    #[test]
+    fn a_hash_in_a_heading_is_text() {
+        assert_eq!(Doc::new("## C#\n## Done ##\n").headings(), vec![(2, "C#".to_string()), (2, "Done".to_string())]);
+    }
+
+    #[test]
+    fn quickstart_script_keeps_ps2_lines() {
+        let d = Doc::new(
+            "## Quickstart\n\n```console\n$ cat <<EOF > note.txt\n> hello\n> EOF\n$ false\nout\n> not a prompt\n```\n",
+        );
+        assert_eq!(quickstart_script(&d), "set -euxo pipefail\ncat <<EOF > note.txt\nhello\nEOF\nfalse\n");
     }
 }

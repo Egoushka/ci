@@ -245,7 +245,14 @@ fn quickstart(repo: &Path) -> Result<String, String> {
 
 fn prove(repo: &Path) -> Result<(), String> {
     let m = manifest::load(repo)?;
-    let image = m.quickstart_image.clone().ok_or("readme.toml names no [quickstart] image")?;
+    let image = match (&m.quickstart_image, m.kind.runnable()) {
+        (Some(i), _) => i.clone(),
+        (None, false) => {
+            println!("{} is a {}: it owes no quickstart, nothing to prove", m.name, m.kind.name());
+            return Ok(());
+        }
+        (None, true) => return Err("readme.toml names no [quickstart] image".into()),
+    };
     let script = quickstart(repo)?;
     // Mount the git top level, so a clone works when the README sits in a subdirectory (the ci fixture does).
     let top = Command::new("git")
@@ -260,24 +267,40 @@ fn prove(repo: &Path) -> Result<(), String> {
     };
     let url = format!("https://github.com/{}/{}", m.owner, m.name);
     // When the image has git, a clone of this repo's URL reads the mounted checkout instead of the network. insteadOf
-    // matches prefixes and the longest wins, so `{url}-` maps to itself and a sibling repo `name-foo` stays remote.
+    // matches prefixes and the longest wins: `{url}.git` goes to the checkout, and `{url}` followed by any character a
+    // repo name may hold maps to itself, as does `{url}.git` followed by one, so a sibling
+    // (`name-foo`, `name.github.io`) stays remote.
     let prelude = format!(
-        "if command -v git >/dev/null; then git config --global --add safe.directory '*'; git config --global --add url.file:///src.insteadOf {url}; git config --global --add url.file:///src.insteadOf {url}.git; git config --global --add url.{url}-.insteadOf {url}-; fi\n"
+        "if command -v git >/dev/null; then git config --global --add safe.directory '*'; git config --global --add url.file:///src.insteadOf {url}; git config --global --add url.file:///src.insteadOf {url}.git; for c in {{a..z}} {{A..Z}} {{0..9}} . _ -; do for p in {url} {url}.git; do git config --global --add \"url.$p$c.insteadOf\" \"$p$c\"; done; done; fi\n"
     );
-    let tmp = std::env::temp_dir().join(format!("readme-kit-{}.sh", std::process::id()));
-    std::fs::write(&tmp, format!("{prelude}cd \"$HOME\" 2>/dev/null || cd /tmp\n{script}"))
-        .map_err(|e| e.to_string())?;
+    let tmp = std::env::temp_dir().join(format!("readme-kit-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    // Writable by whatever user the image runs as: the script leaves a mark there when it reaches its last line.
+    std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o777)).map_err(|e| e.to_string())?;
+    let end = tmp.join("reached-end");
+    let _ = std::fs::remove_file(&end);
+    // The mark catches a script bash stopped reading early (a heredoc left open swallows the rest and still exits 0).
+    std::fs::write(
+        tmp.join("quickstart.sh"),
+        format!("{prelude}cd \"$HOME\" 2>/dev/null || cd /tmp\n{script}: > /readme-kit/reached-end\n"),
+    )
+    .map_err(|e| e.to_string())?;
     println!("proving the quickstart of {} in a clean {image} container:\n{script}", m.name);
     let status = Command::new("docker")
         .args(["run", "--rm", "-v"])
         .arg(format!("{}:/src:ro", repo_abs.display()))
         .arg("-v")
-        .arg(format!("{}:/readme-quickstart.sh:ro", tmp.display()))
-        .args([&image, "bash", "/readme-quickstart.sh"])
+        .arg(format!("{}:/readme-kit", tmp.display()))
+        .args([&image, "bash", "/readme-kit/quickstart.sh"])
         .status()
         .map_err(|e| format!("docker: {e}"))?;
-    let _ = std::fs::remove_file(&tmp);
-    if status.success() {
+    let reached = end.exists();
+    let _ = std::fs::remove_dir_all(&tmp);
+    if status.success() && !reached {
+        Err(format!(
+            "the quickstart exited 0 in {image} but stopped before its last command: a heredoc or quote left open?"
+        ))
+    } else if status.success() {
         println!("quickstart exited 0 in {image}");
         Ok(())
     } else {

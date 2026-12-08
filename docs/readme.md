@@ -14,7 +14,8 @@ One look and one structure for the README of every public repo, produced by `too
 4. **Demo** (tools and libraries): a terminal card drawn from a recording (`[[demo.step]]`, run by
    `readme-kit record`), from a kept transcript of a real run (`demo.transcript`), or a screenshot of the running
    product (`demo.image`). Never a mock.
-5. `## Quickstart` (tools and libraries): shell blocks a stranger pastes. CI runs them in a clean container.
+5. `## Quickstart` (tools and libraries): shell blocks a stranger pastes. CI runs them in a clean container and
+   fails unless the script exits 0 having reached its last line. Other kinds owe none, and `prove` passes them.
 6. `## What it does`, then `## What it does not do` (tools and libraries).
 7. `## Help and feedback`: links the repo's issues or discussions.
 
