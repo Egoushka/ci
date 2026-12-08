@@ -110,7 +110,7 @@ jobs:
         with:
           tag: ${{ steps.tag.outputs.tag }}
           dir: dist
-          checksums: false
+          checksums: true
           dry-run: ${{ inputs.dry-run }}
       - if: ${{ inputs.dry-run }}
         run: |
