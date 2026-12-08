@@ -1,0 +1,142 @@
+# Pack NuGet packages with Version = the tag without v, attach the .nupkg files to the GitHub release and push them to nuget.org
+# when the caller passes the secret NUGET_API_KEY or sets nuget-user (trusted publishing, needs id-token write); otherwise that
+# step is skipped with a notice and never fails. Caller and dry-run: see release-binary-rust.yml and docs/contract.md.
+name: release-nuget
+on:
+  workflow_call:
+    inputs:
+      projects:
+        description: Newline-separated csproj paths to pack.
+        type: string
+        required: true
+      nuget-user:
+        description: "nuget.org user name for trusted publishing (NuGet/login). Empty: no trusted publishing."
+        type: string
+        default: ""
+      dotnet-version:
+        description: "SDK version for setup-dotnet. Empty: the SDK the runner already has."
+        type: string
+        default: ""
+      tag:
+        description: "Release tag (vX.Y.Z or vX.Y.Z-suffix). Empty: the pushed tag, github.ref_name."
+        type: string
+        default: ""
+      dry-run:
+        description: Build and upload workflow artifacts only; create no release and push nothing.
+        type: boolean
+        default: false
+      ci-ref:
+        description: "Ref of Egoushka/ci that supplies the release-publish action and bin/release-tool. Pin it to the same ref as the `uses:` line."
+        type: string
+        default: v1
+      timeout-minutes:
+        description: "Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else GitHub's own ceiling for a job (no value of ours)."
+        type: number
+        default: 0
+    outputs:
+      tag:
+        description: The tag released.
+        value: ${{ jobs.publish.outputs.tag }}
+      release-url:
+        description: URL of the GitHub release (empty on a dry run).
+        value: ${{ jobs.publish.outputs.url }}
+    secrets:
+      NUGET_API_KEY:
+        description: nuget.org API key. Optional; without it and without nuget-user nothing is pushed.
+        required: false
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-release-nuget-${{ github.repository }}-${{ inputs.tag || github.ref_name }}-${{ inputs.dry-run }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      url: ${{ steps.release.outputs.url }}
+    steps:
+      - id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - name: Fetch the release tooling (Egoushka/ci)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Egoushka/ci
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-tools
+          persist-credentials: false
+      - if: ${{ inputs.dotnet-version != '' }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+      - name: Pack
+        env:
+          PROJECTS: ${{ inputs.projects }}
+          VERSION_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            dotnet pack "$p" -c Release -p:Version="${VERSION_TAG#v}" -o dist
+          done <<< "$PROJECTS"
+          compgen -G "dist/*.nupkg" > /dev/null || { echo "::error::no .nupkg was produced"; exit 1; }
+      - id: want
+        env:
+          NUGET_USER: ${{ inputs.nuget-user }}
+          HAS_KEY: ${{ secrets.NUGET_API_KEY != '' }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then echo "push=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$NUGET_USER" ] || [ "$HAS_KEY" = true ]; then echo "push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not pushing to nuget.org: no secret NUGET_API_KEY and no nuget-user input. The packages are attached to the release."
+          fi
+      - if: ${{ steps.want.outputs.push == 'true' && inputs.nuget-user != '' }}
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ inputs.nuget-user }}
+      - if: ${{ steps.want.outputs.push == 'true' }}
+        name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY || secrets.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          dotnet nuget push "dist/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - if: ${{ !inputs.dry-run && !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.nupkg
+      - id: release
+        uses: ./.ci-tools/.github/actions/release-publish
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          dir: dist
+          checksums: true
+          dry-run: ${{ inputs.dry-run }}
+      - if: ${{ inputs.dry-run }}
+        run: |
+          mkdir -p "dist"
+          cp "$RUNNER_TEMP/release-notes/notes.md" "dist/RELEASE-NOTES.md"
+      - if: ${{ inputs.dry-run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-nuget
+          path: dist/*
+          if-no-files-found: error

@@ -1,0 +1,103 @@
+#!/bin/sh
+# Installs @BINARY@ from a GitHub release of @REPO@: picks the archive for this OS and CPU, checks its sha256 and
+# puts the binary in INSTALL_DIR. Rendered per release by bin/release-tool from templates/install.sh.in; do not edit the copy.
+#   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sh
+# Environment:
+#   VERSION           release to install, for example v1.2.3 (default: the release this script was attached to)
+#   INSTALL_DIR       where the binary goes (default: $HOME/.local/bin)
+#   INSTALL_BASE_URL  directory or file:// URL that holds the assets (default: the release download URL; for mirrors and tests)
+set -eu
+
+BINARY=@BINARY@
+REPO=@REPO@
+DEFAULT_VERSION=@TAG@
+
+die() {
+  echo "install: $*" >&2
+  exit 1
+}
+
+target_for() {
+  case "$1" in
+    # @MAP@
+    *) return 1 ;;
+  esac
+}
+
+fetch() {
+  case "$1" in
+    file://*) cp "${1#file://}" "$2" ;;
+    /*) cp "$1" "$2" ;;
+    *)
+      if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$1" -o "$2"
+      elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$1"
+      else
+        die "need curl or wget"
+      fi
+      ;;
+  esac
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  else
+    die "need sha256sum or shasum"
+  fi
+}
+
+VERSION=${VERSION:-$DEFAULT_VERSION}
+case "$VERSION" in
+  v[0-9]*.[0-9]*.[0-9]*) ;;
+  *) die "VERSION must look like v1.2.3, got '$VERSION'" ;;
+esac
+case "$VERSION" in
+  *[!A-Za-z0-9._-]*) die "VERSION has odd characters: '$VERSION'" ;;
+esac
+
+if [ -z "${INSTALL_DIR:-}" ]; then
+  [ -n "${HOME:-}" ] || die "HOME is not set; set INSTALL_DIR"
+  INSTALL_DIR=$HOME/.local/bin
+fi
+
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m)
+case "$arch" in
+  x86_64 | amd64) arch=x86_64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+esac
+target=$(target_for "$os-$arch") || die "no build of $BINARY for $os on $arch"
+
+archive=$BINARY-$VERSION-$target.tar.gz
+base=${INSTALL_BASE_URL:-https://github.com/$REPO/releases/download/$VERSION}
+base=${base%/}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+fetch "$base/$archive" "$tmp/$archive" || die "could not fetch $base/$archive"
+fetch "$base/$archive.sha256" "$tmp/$archive.sha256" || die "could not fetch $base/$archive.sha256"
+
+want=$(cut -d ' ' -f 1 "$tmp/$archive.sha256")
+got=$(sha256_of "$tmp/$archive")
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+  die "sha256 mismatch for $archive (expected '$want', got '$got'); refusing to install"
+fi
+
+mkdir "$tmp/unpacked"
+tar -xzf "$tmp/$archive" -C "$tmp/unpacked" "$BINARY" || die "$archive has no $BINARY"
+
+mkdir -p "$INSTALL_DIR"
+cp "$tmp/unpacked/$BINARY" "$INSTALL_DIR/.$BINARY.$$"
+chmod 755 "$INSTALL_DIR/.$BINARY.$$"
+mv -f "$INSTALL_DIR/.$BINARY.$$" "$INSTALL_DIR/$BINARY"
+
+echo "installed $BINARY $VERSION ($target) to $INSTALL_DIR/$BINARY"
+case ":$PATH:" in
+  *":$INSTALL_DIR:"*) ;;
+  *) echo "note: $INSTALL_DIR is not on your PATH" ;;
+esac

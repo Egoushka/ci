@@ -1,0 +1,124 @@
+# Release a set of files (plugin packs, scripts, skills) as <name>-<tag>.tar.gz with a .sha256 and a GitHub release.
+# Caller and dry-run: see release-binary-rust.yml and docs/contract.md.
+name: release-files
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Name of the tarball, <name>-<tag>.tar.gz; the files sit under a <name>-<tag>/ directory.
+        type: string
+        required: true
+      include:
+        description: Newline-separated paths and globs to include, relative to working-directory. Each must match something.
+        type: string
+        required: true
+      working-directory:
+        description: Directory the paths are relative to, relative to the repo root.
+        type: string
+        default: "."
+      tag:
+        description: "Release tag (vX.Y.Z or vX.Y.Z-suffix). Empty: the pushed tag, github.ref_name."
+        type: string
+        default: ""
+      dry-run:
+        description: Build and upload workflow artifacts only; create no release and push nothing.
+        type: boolean
+        default: false
+      ci-ref:
+        description: "Ref of Egoushka/ci that supplies the release-publish action and bin/release-tool. Pin it to the same ref as the `uses:` line."
+        type: string
+        default: v1
+      timeout-minutes:
+        description: "Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else GitHub's own ceiling for a job (no value of ours)."
+        type: number
+        default: 0
+    outputs:
+      tag:
+        description: The tag released.
+        value: ${{ jobs.publish.outputs.tag }}
+      release-url:
+        description: URL of the GitHub release (empty on a dry run).
+        value: ${{ jobs.publish.outputs.url }}
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-release-files-${{ github.repository }}-${{ inputs.tag || github.ref_name }}-${{ inputs.dry-run }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      url: ${{ steps.release.outputs.url }}
+    steps:
+      - id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - name: Fetch the release tooling (Egoushka/ci)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Egoushka/ci
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-tools
+          persist-credentials: false
+      - name: Pack
+        env:
+          NAME: ${{ inputs.name }}
+          INCLUDE: ${{ inputs.include }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          [[ $NAME =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::name must be letters, digits, dot, dash, underscore"; exit 1; }
+          out="$GITHUB_WORKSPACE/dist"; mkdir -p "$out"
+          cd "$WORKDIR"
+          shopt -s globstar nullglob dotglob
+          files=()
+          while IFS= read -r pattern; do
+            [ -n "$pattern" ] || continue
+            # shellcheck disable=SC2206
+            matches=($pattern)
+            [ "${#matches[@]}" -gt 0 ] || { echo "::error::include '$pattern' matches nothing"; exit 1; }
+            files+=("${matches[@]}")
+          done <<< "$INCLUDE"
+          archive="$NAME-$TAG.tar.gz"
+          printf '%s\n' "${files[@]}" | LC_ALL=C sort -u > "$RUNNER_TEMP/files.txt"
+          tar --null --no-recursion -czf "$out/$archive" --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime="@$(git log -1 --format=%ct)" --transform "s,^,$NAME-$TAG/," -T <(tr '\n' '\0' < "$RUNNER_TEMP/files.txt")
+          cd "$out"
+          sha256sum "$archive" > "$archive.sha256"
+          cat "$archive.sha256"
+      - if: ${{ !inputs.dry-run && !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+      - id: release
+        uses: ./.ci-tools/.github/actions/release-publish
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          dir: dist
+          checksums: true
+          dry-run: ${{ inputs.dry-run }}
+      - if: ${{ inputs.dry-run }}
+        run: |
+          mkdir -p "dist"
+          cp "$RUNNER_TEMP/release-notes/notes.md" "dist/RELEASE-NOTES.md"
+      - if: ${{ inputs.dry-run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-files
+          path: dist/*
+          if-no-files-found: error
