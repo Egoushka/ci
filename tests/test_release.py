@@ -125,6 +125,11 @@ class ReleaseWorkflowContract(unittest.TestCase):
             for bad in ("100.64.", "ts.net", "/home/", "/Users/"):
                 self.assertNotIn(bad, text, f"{p.relative_to(ROOT)} has {bad}")
 
+    def test_dotnet_release_does_not_force_assembly_name_on_referenced_projects(self):
+        text = (ROOT / ".github/workflows/release-binary-dotnet.yml").read_text()
+        self.assertNotIn("-p:AssemblyName", text, "a global AssemblyName renames every referenced project: NuGet 'Ambiguous project name'")
+        self.assertIn("-getProperty:AssemblyName", text)
+
     def test_fixtures_exist_for_every_kind(self):
         for d in ("rust/Cargo.toml", "go/go.mod", "dotnet/fxbin.csproj", "nuget/fxlib.csproj", "python/pyproject.toml",
                   "files/one.txt", "outsider/ok.sh", "outsider/skip.sh"):
