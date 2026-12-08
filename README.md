@@ -28,6 +28,7 @@ CI logic copied into many repos drifts, and a fix has to be made in each copy. H
 - Stack workflows for `dotnet`, `node`, `go`, `python` and `rust`: build and test, path-aware, cancelled when superseded, cached.
 - `dependabot-automerge`: merges patch and minor bumps once checks are green. Event-driven, no polling loop, and a human's pull request spends no runner.
 - `agent-checks`, `release-please` and `image` (builds and pushes a container image) as callable workflows.
+- `release-binary-*`, `release-nuget`, `release-python`, `release-files`, `release-notes` and `outsider`: tag-driven releases with checksums, a rendered `install.sh` and breaking-change notes, and a stranger's-eye check of a repo's install path ([contract](docs/contract.md)).
 - `bin/ci-run`: the entrypoint that runs a stack's units. The prover (the checker that replaces CI) runs it in the check image; the stack workflows are thin shells over the same call and serve as the fallback when the prover is down.
 - `bin/ci-adopt`: rewrites a repo's workflows to call all of this.
 

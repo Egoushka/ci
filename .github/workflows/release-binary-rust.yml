@@ -1,0 +1,158 @@
+# Release a Rust binary: one archive per target built natively, checksums, install.sh and a GitHub release.
+# Assets: <binary>-<tag>-<target>.tar.gz and .sha256 per target, SHA256SUMS, install.sh. Contract: docs/contract.md.
+# The caller triggers on a pushed v*.*.* tag (or workflow_dispatch with `tag`) and grants contents, packages, id-token and
+# attestations write. `dry-run: true` builds and uploads workflow artifacts and creates no release (self-test uses it).
+name: release-binary-rust
+on:
+  workflow_call:
+    inputs:
+      binary:
+        description: Name of the binary (cargo --bin) and of the archive.
+        type: string
+        required: true
+      package:
+        description: "Cargo package for `cargo build -p`. Empty: the package in the working directory."
+        type: string
+        default: ""
+      features:
+        description: Cargo features, passed to --features.
+        type: string
+        default: ""
+      targets:
+        description: 'JSON array of {"target": triple used in the asset name, "os": runner label}. Default: linux x86_64, linux arm64, macOS arm64.'
+        type: string
+        default: '[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-24.04"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-24.04-arm"},{"target":"aarch64-apple-darwin","os":"macos-latest"}]'
+      working-directory:
+        description: Directory of the crate or workspace, relative to the repo root.
+        type: string
+        default: "."
+      tag:
+        description: "Release tag (vX.Y.Z or vX.Y.Z-suffix). Empty: the pushed tag, github.ref_name."
+        type: string
+        default: ""
+      dry-run:
+        description: Build and upload workflow artifacts only; create no release and push nothing.
+        type: boolean
+        default: false
+      ci-ref:
+        description: "Ref of Egoushka/ci that supplies the release-publish action and bin/release-tool. Pin it to the same ref as the `uses:` line."
+        type: string
+        default: v1
+      timeout-minutes:
+        description: "Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else GitHub's own ceiling for a job (no value of ours)."
+        type: number
+        default: 0
+    outputs:
+      tag:
+        description: The tag released.
+        value: ${{ jobs.publish.outputs.tag }}
+      release-url:
+        description: URL of the GitHub release (empty on a dry run).
+        value: ${{ jobs.publish.outputs.url }}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include: ${{ fromJSON(inputs.targets) }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      BINARY: ${{ inputs.binary }}
+      PACKAGE: ${{ inputs.package }}
+      FEATURES: ${{ inputs.features }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - name: Build (cargo build --release --locked)
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1; }
+          args=(--release --locked --bin "$BINARY")
+          [ -z "$PACKAGE" ] || args+=(-p "$PACKAGE")
+          [ -z "$FEATURES" ] || args+=(--features "$FEATURES")
+          cargo build "${args[@]}"
+          echo "TARGET_DIR=$(cargo metadata --format-version 1 --no-deps --locked | jq -r .target_directory)" >> "$GITHUB_ENV"
+      - name: Archive and checksum
+        run: |
+          set -euo pipefail
+          stage=$(mktemp -d); out="$GITHUB_WORKSPACE/dist"; mkdir -p "$out"
+          cp "$TARGET_DIR/release/$BINARY" "$stage/"
+          for f in LICENSE LICENSE.md LICENSE-MIT README.md; do if [ -f "$f" ]; then cp "$f" "$stage/"; fi; done
+          name="$BINARY-$TAG-$TARGET.tar.gz"
+          (cd "$stage" && tar -czf "$out/$name" -- *)
+          cd "$out"
+          if command -v sha256sum > /dev/null; then sha256sum "$name" > "$name.sha256"; else shasum -a 256 "$name" > "$name.sha256"; fi
+          cat "$name.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asset-binary-rust-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-release-binary-rust-${{ github.repository }}-${{ inputs.tag || github.ref_name }}-${{ inputs.dry-run }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      url: ${{ steps.release.outputs.url }}
+    steps:
+      - id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - name: Fetch the release tooling (Egoushka/ci)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Egoushka/ci
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: asset-binary-rust-*
+          merge-multiple: true
+          path: dist
+      - if: ${{ !inputs.dry-run && !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+      - id: release
+        uses: ./.ci-tools/.github/actions/release-publish
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          dir: dist
+          binary: ${{ inputs.binary }}
+          dry-run: ${{ inputs.dry-run }}
+      - if: ${{ inputs.dry-run }}
+        run: cp "$RUNNER_TEMP/release-notes/notes.md" dist/RELEASE-NOTES.md
+      - if: ${{ inputs.dry-run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-binary-rust
+          path: dist/*
+          if-no-files-found: error

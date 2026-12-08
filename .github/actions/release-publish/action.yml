@@ -1,0 +1,98 @@
+name: release-publish
+description: Create or update the GitHub release for a tag and upload its assets. Used by the release-* reusables, which check this repo out at their `ci-ref` and call it by path.
+inputs:
+  tag:
+    description: "The release tag, vX.Y.Z or vX.Y.Z-suffix (a suffix marks a prerelease)."
+    required: true
+  dir:
+    description: "Directory of assets to upload. Empty: a release with notes and no assets."
+    default: ""
+  binary:
+    description: "When set, render install.sh into `dir` for this binary from the archives named <binary>-<tag>-<target>.tar.gz."
+    default: ""
+  checksums:
+    description: "Write SHA256SUMS over the assets in `dir`."
+    default: "true"
+  dry-run:
+    description: "true: prepare the assets and the notes, create no release, upload nothing."
+    default: "false"
+outputs:
+  url:
+    description: "URL of the release (empty on a dry run)."
+    value: ${{ steps.publish.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - id: assets
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        DIR: ${{ inputs.dir }}
+        BINARY: ${{ inputs.binary }}
+        CHECKSUMS: ${{ inputs.checksums }}
+        TOOL: ${{ github.action_path }}/../../../bin/release-tool
+      run: |
+        set -euo pipefail
+        if [ -n "$DIR" ]; then
+          if [ -n "$BINARY" ]; then
+            args=()
+            for a in "$DIR"/"$BINARY"-"$TAG"-*.tar.gz; do
+              [ -e "$a" ] || { echo "::error::no archive $BINARY-$TAG-*.tar.gz in $DIR"; exit 1; }
+              t=${a##*/}; t=${t#"$BINARY-$TAG-"}; args+=(--target "${t%.tar.gz}")
+            done
+            python3 "$TOOL" install --binary "$BINARY" --repo "$GITHUB_REPOSITORY" --tag "$TAG" "${args[@]}" > "$DIR/install.sh"
+            chmod 755 "$DIR/install.sh"
+          fi
+          if [ "$CHECKSUMS" = true ]; then python3 "$TOOL" sums "$DIR"; fi
+        fi
+    - id: publish
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+        DIR: ${{ inputs.dir }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        TOOL: ${{ github.action_path }}/../../../bin/release-tool
+      run: |
+        set -euo pipefail
+        [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3 or v1.2.3-rc.1, got '$TAG'"; exit 1; }
+        notes_dir=$RUNNER_TEMP/release-notes
+        mkdir -p "$notes_dir"
+        prev=$(python3 "$TOOL" previous --tag "$TAG")
+        : > "$notes_dir/generated.md"
+        if [ "$DRY_RUN" != true ]; then
+          gen_args=(-f "tag_name=$TAG" -f "target_commitish=$(git rev-parse HEAD)")
+          [ -z "$prev" ] || gen_args+=(-f "previous_tag_name=$prev")
+          gh api -X POST "repos/$GH_REPO/releases/generate-notes" "${gen_args[@]}" --jq .body > "$notes_dir/generated.md" \
+            || echo "::warning::could not generate release notes; the release gets the Upgrading section only"
+        fi
+        python3 "$TOOL" notes --tag "$TAG" --generated "$notes_dir/generated.md" > "$notes_dir/notes.md"
+        {
+          echo "### Release $TAG"
+          echo
+          if [ "$DRY_RUN" = true ]; then echo "Dry run: no release created, nothing uploaded."; echo; fi
+          cat "$notes_dir/notes.md"
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$DRY_RUN" = true ]; then cat "$notes_dir/notes.md"; exit 0; fi
+
+        pre=(); [[ $TAG == *-* ]] && pre=(--prerelease)
+        if gh release view "$TAG" > /dev/null 2>&1; then
+          # An existing release (release-please makes one with its own notes) keeps its body; only a missing Upgrading section is put first.
+          body=$(gh release view "$TAG" --json body --jq .body)
+          if [ -z "$body" ]; then
+            gh release edit "$TAG" --notes-file "$notes_dir/notes.md" "--prerelease=$([[ $TAG == *-* ]] && echo true || echo false)"
+          else
+            gh release edit "$TAG" "--prerelease=$([[ $TAG == *-* ]] && echo true || echo false)"
+            if [[ $body != *"## Upgrading"* ]] && [ -n "$(python3 "$TOOL" notes --tag "$TAG" --upgrading-only)" ]; then
+              { python3 "$TOOL" notes --tag "$TAG" --upgrading-only; echo; printf '%s\n' "$body"; } > "$notes_dir/merged.md"
+              gh release edit "$TAG" --notes-file "$notes_dir/merged.md"
+            fi
+          fi
+        else
+          gh release create "$TAG" --target "$(git rev-parse HEAD)" --title "$TAG" --notes-file "$notes_dir/notes.md" "${pre[@]}"
+        fi
+        if [ -n "$DIR" ] && compgen -G "$DIR/*" > /dev/null; then
+          gh release upload "$TAG" "$DIR"/* --clobber
+        fi
+        echo "url=$(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_OUTPUT"

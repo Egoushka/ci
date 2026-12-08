@@ -1,0 +1,160 @@
+# Release a .NET binary: self-contained single-file publish per runtime identifier, checksums, install.sh and a GitHub release.
+# Assets: <binary>-<tag>-<rid>.tar.gz and .sha256, SHA256SUMS, install.sh. Caller and dry-run: see release-binary-rust.yml and docs/contract.md.
+name: release-binary-dotnet
+on:
+  workflow_call:
+    inputs:
+      binary:
+        description: Name of the binary and of the archive (sets the assembly name).
+        type: string
+        required: true
+      project:
+        description: Path of the csproj to publish.
+        type: string
+        required: true
+      runtimes:
+        description: JSON array of runtime identifiers to publish for.
+        type: string
+        default: '["linux-x64","linux-arm64","osx-arm64"]'
+      dotnet-version:
+        description: "SDK version for setup-dotnet. Empty: the SDK the runner already has."
+        type: string
+        default: ""
+      tag:
+        description: "Release tag (vX.Y.Z or vX.Y.Z-suffix). Empty: the pushed tag, github.ref_name."
+        type: string
+        default: ""
+      dry-run:
+        description: Build and upload workflow artifacts only; create no release and push nothing.
+        type: boolean
+        default: false
+      ci-ref:
+        description: "Ref of Egoushka/ci that supplies the release-publish action and bin/release-tool. Pin it to the same ref as the `uses:` line."
+        type: string
+        default: v1
+      timeout-minutes:
+        description: "Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else GitHub's own ceiling for a job (no value of ours)."
+        type: number
+        default: 0
+    outputs:
+      tag:
+        description: The tag released.
+        value: ${{ jobs.publish.outputs.tag }}
+      release-url:
+        description: URL of the GitHub release (empty on a dry run).
+        value: ${{ jobs.publish.outputs.url }}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    strategy:
+      fail-fast: true
+      matrix:
+        rid: ${{ fromJSON(inputs.runtimes) }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      BINARY: ${{ inputs.binary }}
+      PROJECT: ${{ inputs.project }}
+      TARGET: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - if: ${{ inputs.dotnet-version != '' }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+      - name: Publish
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1; }
+          STAGE=$(mktemp -d)
+          dotnet publish "$PROJECT" -c Release -r "$TARGET" --self-contained -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true -p:AssemblyName="$BINARY" -p:Version="${TAG#v}" -o "$STAGE/publish"
+          [ -f "$STAGE/publish/$BINARY" ] || { echo "::error::publish produced no $BINARY"; ls "$STAGE/publish"; exit 1; }
+          cp "$STAGE/publish/$BINARY" "$STAGE/$BINARY"
+          rm -rf "$STAGE/publish"
+          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
+      - name: Archive and checksum
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/dist"; mkdir -p "$out"
+          for f in LICENSE LICENSE.md LICENSE-MIT README.md; do if [ -f "$f" ]; then cp "$f" "$STAGE/"; fi; done
+          name="$BINARY-$TAG-$TARGET.tar.gz"
+          (cd "$STAGE" && tar -czf "$out/$name" -- *)
+          cd "$out"
+          sha256sum "$name" > "$name.sha256"
+          cat "$name.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asset-binary-dotnet-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-release-binary-dotnet-${{ github.repository }}-${{ inputs.tag || github.ref_name }}-${{ inputs.dry-run }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      url: ${{ steps.release.outputs.url }}
+    steps:
+      - id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - name: Fetch the release tooling (Egoushka/ci)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Egoushka/ci
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: asset-binary-dotnet-*
+          merge-multiple: true
+          path: dist
+      - if: ${{ !inputs.dry-run && !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - id: release
+        uses: ./.ci-tools/.github/actions/release-publish
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          dir: dist
+          binary: ${{ inputs.binary }}
+          checksums: true
+          dry-run: ${{ inputs.dry-run }}
+      - if: ${{ inputs.dry-run }}
+        run: |
+          mkdir -p "dist"
+          cp "$RUNNER_TEMP/release-notes/notes.md" "dist/RELEASE-NOTES.md"
+      - if: ${{ inputs.dry-run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-binary-dotnet
+          path: dist/*
+          if-no-files-found: error

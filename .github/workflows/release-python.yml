@@ -1,0 +1,143 @@
+# Build a Python package with uv, attach the sdist, the wheel and SHA256SUMS to the GitHub release, and optionally publish to
+# PyPI by trusted publishing. Caller and dry-run: see release-binary-rust.yml and docs/contract.md.
+name: release-python
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version for uv.
+        type: string
+        default: "3.13"
+      pypi:
+        description: Publish to PyPI with trusted publishing (the caller grants id-token write and registers the trusted publisher).
+        type: boolean
+        default: false
+      working-directory:
+        description: Directory of the project, relative to the repo root.
+        type: string
+        default: "."
+      tag:
+        description: "Release tag (vX.Y.Z or vX.Y.Z-suffix). Empty: the pushed tag, github.ref_name."
+        type: string
+        default: ""
+      dry-run:
+        description: Build and upload workflow artifacts only; create no release and push nothing.
+        type: boolean
+        default: false
+      ci-ref:
+        description: "Ref of Egoushka/ci that supplies the release-publish action and bin/release-tool. Pin it to the same ref as the `uses:` line."
+        type: string
+        default: v1
+      timeout-minutes:
+        description: "Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else GitHub's own ceiling for a job (no value of ours)."
+        type: number
+        default: 0
+    outputs:
+      tag:
+        description: The tag released.
+        value: ${{ jobs.publish.outputs.tag }}
+      release-url:
+        description: URL of the GitHub release (empty on a dry run).
+        value: ${{ jobs.publish.outputs.url }}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: false
+      - name: Build (uv build)
+        working-directory: ${{ inputs.working-directory }}
+        run: uv build --out-dir "$GITHUB_WORKSPACE/dist"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asset-python
+          path: dist/*
+          if-no-files-found: error
+  pypi:
+    needs: build
+    if: ${{ inputs.pypi && !inputs.dry-run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-release-python-pypi-${{ github.repository }}-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: asset-python
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-release-python-${{ github.repository }}-${{ inputs.tag || github.ref_name }}-${{ inputs.dry-run }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      url: ${{ steps.release.outputs.url }}
+    steps:
+      - id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+      - name: Fetch the release tooling (Egoushka/ci)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Egoushka/ci
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: asset-python
+          merge-multiple: true
+          path: dist
+      - if: ${{ !inputs.dry-run && !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - id: release
+        uses: ./.ci-tools/.github/actions/release-publish
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          dir: dist
+          checksums: true
+          dry-run: ${{ inputs.dry-run }}
+      - if: ${{ inputs.dry-run }}
+        run: |
+          mkdir -p "dist"
+          cp "$RUNNER_TEMP/release-notes/notes.md" "dist/RELEASE-NOTES.md"
+      - if: ${{ inputs.dry-run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-python
+          path: dist/*
+          if-no-files-found: error
