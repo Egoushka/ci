@@ -1,0 +1,17 @@
+# This repo provides the reusable outsider.yml, so its own outsider check lives in this file: it calls the published v1 workflow
+# and runs .github/outsider.sh, which checks that what the README tells a stranger to call exists at v1.
+name: outsider-self
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/outsider.sh", ".github/workflows/outsider-self.yml"]
+permissions:
+  contents: read
+jobs:
+  outsider:
+    uses: Egoushka/ci/.github/workflows/outsider.yml@v1

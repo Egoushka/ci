@@ -1,16 +1,96 @@
-# Rendered by `ws repos apply` from the repo contract; the script it runs is .github/outsider.sh in this repo.
+# Outsider check: run a repo's own script the way a stranger would, in a clean container (or directly on a runner), as a
+# non-root user with an empty environment and no checkout of the repo, so it can only use what the public internet gives it.
+# The script is fetched from the caller's repo at the commit under test. A script that prints a line starting `OUTSIDER-SKIP:`
+# is reported as skipped (output `skipped`); the job still passes and the caller decides whether a skip is acceptable.
+# A non-zero exit of the script fails the job. Contract: docs/contract.md.
 name: outsider
 on:
-  workflow_run:
-    workflows: [release]
-    types: [completed]
-  schedule:
-    - cron: "41 5 * * 1"
-  workflow_dispatch:
-  pull_request:
-    paths: [".github/outsider.sh", ".github/workflows/outsider.yml"]
+  workflow_call:
+    inputs:
+      script:
+        description: Path of the script in the caller's repo, run with bash.
+        type: string
+        default: .github/outsider.sh
+      timeout-minutes:
+        description: "Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else GitHub's own ceiling for a job (no value of ours)."
+        type: number
+        default: 0
+      runs-on:
+        description: 'Runner label (ubuntu-24.04, macos-latest) or a JSON array of labels when the value starts with "[".'
+        type: string
+        default: ubuntu-24.04
+      container:
+        description: "Container image the job runs in. Empty string: run directly on the runner (macOS callers)."
+        type: string
+        default: ubuntu:24.04
+      ref:
+        description: "Commit of the caller's repo to fetch the script from. Empty: the pull request head, else the pushed commit."
+        type: string
+        default: ""
+    outputs:
+      skipped:
+        description: "true when the script printed a line starting OUTSIDER-SKIP:, else false."
+        value: ${{ jobs.outsider.outputs.skipped }}
 permissions:
   contents: read
 jobs:
   outsider:
-    uses: Egoushka/ci/.github/workflows/outsider.yml@v1
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || format('"{0}"', inputs.runs-on)) }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    container: ${{ inputs.container || null }}
+    concurrency:
+      group: reusable-outsider-${{ github.repository }}-${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}-${{ inputs.runs-on }}-${{ inputs.container }}-${{ inputs.script }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      skipped: ${{ steps.run.outputs.skipped }}
+    steps:
+      - name: Install the tools a stranger's machine has (container only)
+        if: ${{ inputs.container != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends curl ca-certificates git > /dev/null
+          id outsider > /dev/null 2>&1 || useradd --create-home --shell /bin/bash outsider
+      - name: Run the script as an outsider
+        id: run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCRIPT: ${{ inputs.script }}
+          REF: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          CONTAINER: ${{ inputs.container }}
+        run: |
+          set -euo pipefail
+          # The script and the log live apart from the empty directory it runs in, so it sees none of the caller's files.
+          if [ -n "$CONTAINER" ]; then base=/tmp; else base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}; fi
+          dir=$(mktemp -d "$base/outsider.XXXXXX")
+          mkdir "$dir/cwd" "$dir/home"
+          chmod 755 "$dir"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw+json" \
+            -o "$dir/script.sh" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/$SCRIPT?ref=$REF"
+          chmod 644 "$dir/script.sh"
+          if [ -n "$CONTAINER" ]; then
+            chown outsider "$dir/cwd" "$dir/home"
+          fi
+          cd "$dir/cwd"
+          clean_path=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          code=0
+          if [ -n "$CONTAINER" ]; then
+            runuser -u outsider -- env -i HOME="$dir/home" PATH="$clean_path" LANG=C.UTF-8 CI=true \
+              bash "$dir/script.sh" 2>&1 | tee "$dir/log" || code=${PIPESTATUS[0]}
+          else
+            env -i HOME="$dir/home" PATH="$clean_path" LANG=C.UTF-8 CI=true \
+              bash "$dir/script.sh" 2>&1 | tee "$dir/log" || code=${PIPESTATUS[0]}
+          fi
+          skipped=false
+          if grep -q '^OUTSIDER-SKIP: ' "$dir/log"; then
+            skipped=true
+            echo "::notice title=outsider skipped::$(grep -m1 '^OUTSIDER-SKIP: ' "$dir/log")"
+          fi
+          echo "skipped=$skipped" >> "$GITHUB_OUTPUT"
+          { echo "### outsider: $SCRIPT"; echo; echo "skipped: $skipped, exit: $code"; echo; echo '```'; cat "$dir/log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
