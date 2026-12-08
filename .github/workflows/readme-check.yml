@@ -1,0 +1,18 @@
+# Caller of this repo's own readme reusable, pinned like every other repo's. The reusable lives in readme.yml; a
+# caller cannot share that name.
+name: readme
+on:
+  pull_request:
+    paths: [README.md, ".github/readme.toml", ".github/readme/**", ".github/workflows/readme-check.yml"]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readme:
+    uses: Egoushka/ci/.github/workflows/readme.yml@v1
+    with:
+      ci-ref: v1

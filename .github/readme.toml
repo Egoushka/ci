@@ -1,0 +1,19 @@
+# README system (Egoushka/ci readme-kit): the banner, the promise line and the demo are drawn from this file.
+name = "ci"
+promise = "Reusable GitHub Actions workflows for CI, releases and the README check, called by every repo of mine from one pinned tag."
+kind = "tool"
+tags = ["GitHub Actions", "reusable workflows", "Rust", "Python"]
+
+# Recorded from the repo root with the kit built from this checkout (the Quickstart builds the same binary).
+[demo]
+title = "readme-kit checks the fixture README and prints its quickstart"
+cols = 84
+
+[[demo.step]]
+cmd = "tools/readme-kit/target/release/readme-kit check --repo fixtures/readme"
+
+[[demo.step]]
+cmd = "tools/readme-kit/target/release/readme-kit quickstart --repo fixtures/readme"
+
+[quickstart]
+image = "rust:1"

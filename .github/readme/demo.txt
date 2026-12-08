@@ -1,0 +1,6 @@
+$ tools/readme-kit/target/release/readme-kit check --repo fixtures/readme
+README conforms (tool ci).
+$ tools/readme-kit/target/release/readme-kit quickstart --repo fixtures/readme
+set -euxo pipefail
+git clone https://github.com/Egoushka/ci
+sh ci/fixtures/readme/hello.sh
