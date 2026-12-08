@@ -2,23 +2,23 @@ name: release-publish
 description: Create or update the GitHub release for a tag and upload its assets. Used by the release-* reusables, which check this repo out at their `ci-ref` and call it by path.
 inputs:
   tag:
-    description: The release tag, vX.Y.Z or vX.Y.Z-suffix (a suffix marks a prerelease).
+    description: "The release tag, vX.Y.Z or vX.Y.Z-suffix (a suffix marks a prerelease)."
     required: true
   dir:
-    description: Directory of assets to upload. Empty: a release with notes and no assets.
+    description: "Directory of assets to upload. Empty: a release with notes and no assets."
     default: ""
   binary:
-    description: When set, render install.sh into `dir` for this binary from the archives named <binary>-<tag>-<target>.tar.gz.
+    description: "When set, render install.sh into `dir` for this binary from the archives named <binary>-<tag>-<target>.tar.gz."
     default: ""
   checksums:
-    description: Write SHA256SUMS over the assets in `dir`.
+    description: "Write SHA256SUMS over the assets in `dir`."
     default: "true"
   dry-run:
     description: "true: prepare the assets and the notes, create no release, upload nothing."
     default: "false"
 outputs:
   url:
-    description: URL of the release (empty on a dry run).
+    description: "URL of the release (empty on a dry run)."
     value: ${{ steps.publish.outputs.url }}
 runs:
   using: composite

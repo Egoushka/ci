@@ -82,6 +82,14 @@ class ReleaseWorkflowContract(unittest.TestCase):
                 self.assertRegex(m.group(2), r"^\s+# v\d", f"{f.name}:{n} needs the version in a comment")
         self.assertGreater(seen, 10)
 
+    def test_unquoted_descriptions_have_no_colon_space(self):
+        files = list(WORKFLOWS.glob("*.yml")) + list((ROOT / ".github/actions").rglob("action.yml"))
+        for f in files:
+            for n, l in enumerate(f.read_text().split("\n"), 1):
+                m = re.match(r"^\s+description:\s+(\S.*)$", l)
+                if m and m.group(1)[0] not in "\"'|>":
+                    self.assertNotRegex(m.group(1), r": |#", f"{f.name}:{n} breaks YAML; quote it")
+
     def test_job_concurrency_groups_start_with_reusable(self):
         for k in RELEASE_KINDS + ["outsider"]:
             groups = re.findall(r"^\s{6}group:\s*(\S+)", (WORKFLOWS / f"{k}.yml").read_text(), flags=re.M)
