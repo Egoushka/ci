@@ -82,6 +82,8 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --locked --manifest-path tools/readme-kit/Cargo.toml
+      - run: cargo fmt --check --manifest-path tools/readme-kit/Cargo.toml
+      - run: cargo clippy --locked --manifest-path tools/readme-kit/Cargo.toml -- -D warnings
 
   # paths input: nothing changed under the glob, so the job must pass and report ran=false (pull requests only).
   paths-nomatch:

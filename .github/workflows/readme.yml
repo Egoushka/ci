@@ -33,7 +33,7 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runs-on || '["ubuntu-latest"]') }}
     timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
     concurrency:
-      group: reusable-readme-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+      group: reusable-readme-${{ github.workflow }}-${{ inputs.directory }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     defaults:
       run:

@@ -100,13 +100,41 @@ pub fn parse(text: &str, origin: &str) -> Result<Manifest, String> {
             .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default()
     };
+    // These reach a `docker run` argument list and a git URL from a pull request's checkout: plain names only.
+    let plain = |k: &str, v: &str, extra: &str| -> Result<(), String> {
+        if v.is_empty()
+            || v.starts_with('-')
+            || !v.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c) || extra.contains(c))
+        {
+            return Err(format!(
+                "{origin}: `{k}` = \"{v}\": letters, digits and {}only, not starting with -",
+                if extra.is_empty() { "._- " } else { "._-/:@ " }
+            ));
+        }
+        Ok(())
+    };
     let promise = need("promise")?;
     if promise.contains('\n') {
         return Err(format!("{origin}: `promise` is one line"));
     }
+    let owner = str_of(&t, "owner").unwrap_or_else(|| "Egoushka".into());
+    let name = need("name")?;
+    plain("owner", &owner, "")?;
+    plain("name", &name, "")?;
+    let quickstart_image = t.get("quickstart").and_then(Value::as_table).and_then(|q| str_of(q, "image"));
+    if let Some(i) = &quickstart_image {
+        plain("quickstart.image", i, "/:@")?;
+    }
+    let demo_cols = match demo.and_then(|d| d.get("cols")) {
+        None => 100,
+        Some(v) => match v.as_integer() {
+            Some(c) if c >= 1 => c as usize,
+            _ => return Err(format!("{origin}: demo.cols is a whole number of columns, 1 or more")),
+        },
+    };
     Ok(Manifest {
-        owner: str_of(&t, "owner").unwrap_or_else(|| "Egoushka".into()),
-        name: need("name")?,
+        owner,
+        name,
         promise,
         kind: Kind::parse(&need("kind")?)?,
         tags: strings(t.get("tags")),
@@ -117,12 +145,8 @@ pub fn parse(text: &str, origin: &str) -> Result<Manifest, String> {
             Some(path) => Some((path, demo.and_then(|d| str_of(d, "show")).map(|r| range(&r)).transpose()?)),
             None => None,
         },
-        demo_cols: demo
-            .and_then(|d| d.get("cols"))
-            .and_then(Value::as_integer)
-            .map(|c| c as usize)
-            .unwrap_or(100),
-        quickstart_image: t.get("quickstart").and_then(Value::as_table).and_then(|q| str_of(q, "image")),
+        demo_cols,
+        quickstart_image,
         specimen: strings(t.get("specimen")),
     })
 }
@@ -131,4 +155,27 @@ pub fn load(repo: &Path) -> Result<Manifest, String> {
     let path = repo.join(".github/readme.toml");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     parse(&text, &path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn err(extra: &str) -> String {
+        parse(&format!("name = \"x\"\npromise = \"p\"\nkind = \"tool\"\n{extra}"), "t").unwrap_err()
+    }
+
+    #[test]
+    fn names_and_image_are_plain() {
+        assert!(err("owner = \"a b\"").contains("owner"));
+        assert!(err("[quickstart]\nimage = \"--privileged\"").contains("quickstart.image"));
+        assert!(err("[quickstart]\nimage = \"debian; rm\"").contains("quickstart.image"));
+        assert!(parse("name = \"x\"\npromise = \"p\"\nkind = \"tool\"\n[quickstart]\nimage = \"mcr.microsoft.com/dotnet/sdk:10.0\"", "t").is_ok());
+    }
+
+    #[test]
+    fn cols_and_show_are_checked() {
+        assert!(err("[demo]\ncols = 0").contains("cols"));
+        assert!(err("[demo]\ntranscript = \"d\"\nshow = \"5-2\"").contains("show"));
+    }
 }

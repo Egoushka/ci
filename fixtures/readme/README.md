@@ -9,7 +9,7 @@ A fixture README that conforms, so the readme workflow is proven on every change
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/demo-dark.svg">
-  <img alt="Terminal recording: ci" src=".github/readme/demo-light.svg" width="100%">
+  <img alt="Terminal recording: ci" src=".github/readme/demo-light.svg">
 </picture>
 
 ## Quickstart

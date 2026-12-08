@@ -26,7 +26,8 @@ struct Style {
 const PLAIN: Style = Style { fg: Color::Default, bold: false, dim: false };
 
 fn sgr(st: &mut Style, params: &str) {
-    let nums: Vec<u32> = if params.is_empty() { vec![0] } else { params.split(';').map(|p| p.parse().unwrap_or(0)).collect() };
+    let nums: Vec<u32> =
+        if params.is_empty() { vec![0] } else { params.split(';').map(|p| p.parse().unwrap_or(0)).collect() };
     let mut i = 0;
     while i < nums.len() {
         match nums[i] {
@@ -61,11 +62,13 @@ fn push(line: &mut Vec<Span>, st: Style, text: &str) {
     if text.is_empty() {
         return;
     }
-    if let Some(last) = line.last_mut() {
-        if last.fg == st.fg && last.bold == st.bold && last.dim == st.dim {
-            last.text.push_str(text);
-            return;
-        }
+    if let Some(last) = line.last_mut()
+        && last.fg == st.fg
+        && last.bold == st.bold
+        && last.dim == st.dim
+    {
+        last.text.push_str(text);
+        return;
     }
     line.push(Span { text: text.to_string(), fg: st.fg, bold: st.bold, dim: st.dim });
 }
@@ -143,7 +146,8 @@ pub fn wrap(line: Vec<Span>, cols: usize) -> Vec<Vec<Span>> {
     if cols == 0 || width(&line) <= cols {
         return vec![line];
     }
-    let chars: Vec<(char, usize)> = line.iter().enumerate().flat_map(|(i, s)| s.text.chars().map(move |c| (c, i))).collect();
+    let chars: Vec<(char, usize)> =
+        line.iter().enumerate().flat_map(|(i, s)| s.text.chars().map(move |c| (c, i))).collect();
     let lead = chars.iter().take_while(|(c, _)| *c == ' ').count();
     let rest: String = chars[lead..].iter().map(|(c, _)| *c).collect();
     let hang = lead + if rest.starts_with("- ") || rest.starts_with("* ") { 2 } else { 0 };
@@ -155,10 +159,10 @@ pub fn wrap(line: Vec<Span>, cols: usize) -> Vec<Vec<Span>> {
         let indent = if first { 0 } else { hang };
         let room = cols - indent;
         let mut end = (start + room).min(chars.len());
-        if end < chars.len() {
-            if let Some(sp) = (start + 1..end).rev().find(|&k| chars[k].0 == ' ') {
-                end = sp;
-            }
+        if end < chars.len()
+            && let Some(sp) = (start + 1..end).rev().find(|&k| chars[k].0 == ' ')
+        {
+            end = sp;
         }
         let mut row: Vec<Span> = Vec::new();
         if indent > 0 {
@@ -168,7 +172,11 @@ pub fn wrap(line: Vec<Span>, cols: usize) -> Vec<Vec<Span>> {
         for &(c, si) in &chars[start..end] {
             let n = row.len();
             match row.last_mut() {
-                Some(last) if n > pad && last.fg == line[si].fg && last.bold == line[si].bold && last.dim == line[si].dim => last.text.push(c),
+                Some(last)
+                    if n > pad && last.fg == line[si].fg && last.bold == line[si].bold && last.dim == line[si].dim =>
+                {
+                    last.text.push(c)
+                }
                 _ => row.push(Span { text: c.to_string(), ..line[si].clone() }),
             }
         }
@@ -212,7 +220,8 @@ mod tests {
     #[test]
     fn wrap_breaks_on_spaces_with_a_hanging_indent() {
         let l = parse(" - one two three four");
-        let text: Vec<String> = wrap(l[0].clone(), 12).iter().map(|r| r.iter().map(|s| s.text.as_str()).collect()).collect();
+        let text: Vec<String> =
+            wrap(l[0].clone(), 12).iter().map(|r| r.iter().map(|s| s.text.as_str()).collect()).collect();
         assert_eq!(text, vec![" - one two", "   three", "   four"]);
     }
 }

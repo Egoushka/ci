@@ -78,6 +78,9 @@ fn record(repo: &Path) -> Result<(), String> {
         let lines: Vec<&str> = out.trim_end_matches('\n').split('\n').collect();
         match step.show {
             Some((a, b)) => {
+                if b > lines.len() {
+                    return Err(format!("show = \"{a}-{b}\" for `{}`, but it printed {} lines", step.cmd, lines.len()));
+                }
                 if a > 1 {
                     text.push_str("\u{2026}\n");
                 }
@@ -136,14 +139,14 @@ fn files(repo: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         None => std::fs::read_to_string(dir.join("demo.txt")).ok(),
     };
     if !m.demo_steps.is_empty() && demo_txt.is_none() {
-        return Err("readme.toml has [[demo.step]] but .github/readme/demo.txt is missing: run `readme-kit record`".into());
+        return Err(
+            "readme.toml has [[demo.step]] but .github/readme/demo.txt is missing: run `readme-kit record`".into()
+        );
     }
     let demo = demo_txt.as_deref().map(|t| demo_lines(t, m.demo_cols)).unwrap_or_default();
-    let specimen: Vec<Vec<Span>> = if !demo.is_empty() {
-        demo.clone()
-    } else {
-        m.specimen.iter().map(|s| vec![Span { text: s.clone(), fg: Color::Default, bold: false, dim: false }]).collect()
-    };
+    // The banner quotes the manifest's specimen when it has one (so it need not repeat the demo below it), else the demo.
+    let specimen: Vec<Vec<Span>> =
+        if !m.specimen.is_empty() { demo_lines(&m.specimen.join("\n"), m.demo_cols) } else { demo.clone() };
     let mut out = Vec::new();
     for t in [&svg::LIGHT, &svg::DARK] {
         out.push((dir.join(format!("banner-{}.svg", t.name)), svg::banner(&m, &specimen, t)));
@@ -207,8 +210,12 @@ fn run_check(repo: &Path) -> Result<(), String> {
         let rel = path.strip_prefix(repo).unwrap_or(&path).display().to_string();
         match std::fs::read_to_string(&path) {
             Ok(have) if have == body => {}
-            Ok(_) => findings.push(check::Finding { rule: "generated", msg: format!("{rel} is stale or hand-edited: run `readme-kit render`") }),
-            Err(_) => findings.push(check::Finding { rule: "generated", msg: format!("{rel} is missing: run `readme-kit render`") }),
+            Ok(_) => findings.push(check::Finding {
+                rule: "generated",
+                msg: format!("{rel} is stale or hand-edited: run `readme-kit render`"),
+            }),
+            Err(_) => findings
+                .push(check::Finding { rule: "generated", msg: format!("{rel} is missing: run `readme-kit render`") }),
         }
     }
     if findings.is_empty() {
@@ -241,18 +248,25 @@ fn prove(repo: &Path) -> Result<(), String> {
     let image = m.quickstart_image.clone().ok_or("readme.toml names no [quickstart] image")?;
     let script = quickstart(repo)?;
     // Mount the git top level, so a clone works when the README sits in a subdirectory (the ci fixture does).
-    let top = Command::new("git").args(["rev-parse", "--show-toplevel"]).current_dir(repo).output().ok().filter(|o| o.status.success());
+    let top = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(repo)
+        .output()
+        .ok()
+        .filter(|o| o.status.success());
     let repo_abs = match top {
         Some(o) => PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()),
         None => std::fs::canonicalize(repo).map_err(|e| e.to_string())?,
     };
     let url = format!("https://github.com/{}/{}", m.owner, m.name);
-    // When the image has git, a clone of this repo's URL reads the mounted checkout instead of the network.
+    // When the image has git, a clone of this repo's URL reads the mounted checkout instead of the network. insteadOf
+    // matches prefixes and the longest wins, so `{url}-` maps to itself and a sibling repo `name-foo` stays remote.
     let prelude = format!(
-        "if command -v git >/dev/null; then git config --global --add safe.directory '*'; git config --global --add url.file:///src.insteadOf {url}; git config --global --add url.file:///src.insteadOf {url}.git; fi\n"
+        "if command -v git >/dev/null; then git config --global --add safe.directory '*'; git config --global --add url.file:///src.insteadOf {url}; git config --global --add url.file:///src.insteadOf {url}.git; git config --global --add url.{url}-.insteadOf {url}-; fi\n"
     );
     let tmp = std::env::temp_dir().join(format!("readme-kit-{}.sh", std::process::id()));
-    std::fs::write(&tmp, format!("{prelude}cd \"$HOME\" 2>/dev/null || cd /tmp\n{script}")).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, format!("{prelude}cd \"$HOME\" 2>/dev/null || cd /tmp\n{script}"))
+        .map_err(|e| e.to_string())?;
     println!("proving the quickstart of {} in a clean {image} container:\n{script}", m.name);
     let status = Command::new("docker")
         .args(["run", "--rm", "-v"])

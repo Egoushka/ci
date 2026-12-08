@@ -72,7 +72,12 @@ pub fn banner(m: &Manifest, specimen: &[Vec<Span>], t: &Theme) -> String {
         bg = t.bg
     ));
     s.push_str(&format!(r#"<g clip-path="url(#c)"><rect width="{w}" height="{h}" fill="{}"/>"#, t.bg));
-    s.push_str(&format!(r#"<rect x="0.5" y="0.5" width="{}" height="{}" rx="14" fill="none" stroke="{}"/>"#, w - 1.0, h - 1.0, t.rule));
+    s.push_str(&format!(
+        r#"<rect x="0.5" y="0.5" width="{}" height="{}" rx="14" fill="none" stroke="{}"/>"#,
+        w - 1.0,
+        h - 1.0,
+        t.rule
+    ));
     // The accent: one bar at the left edge, the same in every repo.
     s.push_str(&format!(r#"<rect x="0" y="0" width="8" height="{h}" fill="{}"/>"#, t.accent));
 
@@ -83,7 +88,11 @@ pub fn banner(m: &Manifest, specimen: &[Vec<Span>], t: &Theme) -> String {
         let lh = 27.0;
         let mut y = 62.0;
         for line in specimen.iter().take(((h - 40.0) / lh) as usize) {
-            s.push_str(&format!(r#"<text x="{}" y="{}" font-family="{MONO}" font-size="{size}" xml:space="preserve">"#, x0 + 36.0, fmt(y)));
+            s.push_str(&format!(
+                r#"<text x="{}" y="{}" font-family="{MONO}" font-size="{size}" xml:space="preserve">"#,
+                x0 + 36.0,
+                fmt(y)
+            ));
             s.push_str(&tspans(line, t, t.muted));
             s.push_str("</text>");
             y += lh;
@@ -107,7 +116,11 @@ pub fn banner(m: &Manifest, specimen: &[Vec<Span>], t: &Theme) -> String {
         esc(&m.name)
     ));
     if !m.tags.is_empty() {
-        s.push_str(&format!(r#"<text x="{pad}" y="{}" font-family="{MONO}" font-size="20" fill="{}">"#, h - 58.0, t.muted));
+        s.push_str(&format!(
+            r#"<text x="{pad}" y="{}" font-family="{MONO}" font-size="20" fill="{}">"#,
+            h - 58.0,
+            t.muted
+        ));
         for (i, tag) in m.tags.iter().enumerate() {
             if i > 0 {
                 s.push_str(&format!(r#"<tspan fill="{}"> · </tspan>"#, t.rule));
@@ -158,9 +171,19 @@ pub fn terminal(title: &str, lines: &[Vec<Span>], t: &Theme) -> String {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{}">"#,
         esc(&format!("Terminal recording: {title}"))
     ));
-    s.push_str(&format!(r#"<rect x="0.5" y="0.5" width="{}" height="{}" rx="12" fill="{}" stroke="{}"/>"#, w - 1.0, h - 1.0, t.term_bg, t.rule));
+    s.push_str(&format!(
+        r#"<rect x="0.5" y="0.5" width="{}" height="{}" rx="12" fill="{}" stroke="{}"/>"#,
+        w - 1.0,
+        h - 1.0,
+        t.term_bg,
+        t.rule
+    ));
     s.push_str(&format!(r#"<line x1="0" y1="{top}" x2="{w}" y2="{top}" stroke="{}"/>"#, t.rule));
-    s.push_str(&format!(r#"<rect x="{pad}" y="{}" width="8" height="8" rx="1" fill="{}"/>"#, top / 2.0 - 4.0, t.accent));
+    s.push_str(&format!(
+        r#"<rect x="{pad}" y="{}" width="8" height="8" rx="1" fill="{}"/>"#,
+        top / 2.0 - 4.0,
+        t.accent
+    ));
     s.push_str(&format!(
         r#"<text x="{}" y="{}" font-family="{MONO}" font-size="13" fill="{}">{}</text>"#,
         pad + 18.0,
@@ -170,7 +193,10 @@ pub fn terminal(title: &str, lines: &[Vec<Span>], t: &Theme) -> String {
     ));
     let mut y = top + pad * 0.75 + lh * 0.75;
     for line in lines {
-        s.push_str(&format!(r#"<text x="{pad}" y="{}" font-family="{MONO}" font-size="{size}" xml:space="preserve">"#, fmt(y)));
+        s.push_str(&format!(
+            r#"<text x="{pad}" y="{}" font-family="{MONO}" font-size="{size}" xml:space="preserve">"#,
+            fmt(y)
+        ));
         s.push_str(&tspans(line, t, t.ink));
         s.push_str("</text>");
         y += lh;
