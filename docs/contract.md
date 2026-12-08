@@ -58,7 +58,7 @@ Builds and pushes a container image on the runner pool; see the header of `.gith
 
 `install.sh` is rendered per release (`curl -fsSL .../releases/latest/download/install.sh | sh`): it picks the archive by `uname`, verifies the sha256 and refuses on a mismatch, and honours `VERSION`, `INSTALL_DIR` and `INSTALL_BASE_URL`. Release notes are GitHub's generated notes; commits marked `!` or with a `BREAKING CHANGE:` footer since the previous stable tag open the notes with an `Upgrading` section. Binaries of public repos get a build-provenance attestation.
 
-`outsider` runs a repo's own script the way a stranger would: no checkout, empty environment, non-root user, in a container. Inputs: `script` (`.github/outsider.sh`), `timeout-minutes` (0: `CI_TIMEOUT_MINUTES`), `runs-on` (`ubuntu-24.04`, or a JSON array), `container` (`ubuntu:24.04`; empty string runs on the runner itself, for `macos-14`). Output `skipped`: true when the script printed a line starting `OUTSIDER-SKIP:`. A non-zero exit fails the job; whether a skip is acceptable is the caller's call. Diagnostics: `docs/diagnostics.md`.
+`outsider` runs a repo's own script the way a stranger would: no checkout, empty environment, non-root user, in a container. Inputs: `script` (`.github/outsider.sh`), `timeout-minutes` (0: `CI_TIMEOUT_MINUTES`), `runs-on` (`ubuntu-24.04`, or a JSON array), `container` (`ubuntu:24.04`; empty string runs on the runner itself, for `macos-latest`). Output `skipped`: true when the script printed a line starting `OUTSIDER-SKIP:`. A non-zero exit fails the job; whether a skip is acceptable is the caller's call. Diagnostics: `docs/diagnostics.md`.
 
 ## Versions
 

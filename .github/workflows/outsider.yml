@@ -16,7 +16,7 @@ on:
         type: number
         default: 0
       runs-on:
-        description: 'Runner label (ubuntu-24.04, macos-14) or a JSON array of labels when the value starts with "[".'
+        description: 'Runner label (ubuntu-24.04, macos-latest) or a JSON array of labels when the value starts with "[".'
         type: string
         default: ubuntu-24.04
       container:

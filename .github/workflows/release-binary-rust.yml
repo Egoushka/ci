@@ -21,7 +21,7 @@ on:
       targets:
         description: 'JSON array of {"target": triple used in the asset name, "os": runner label}. Default: linux x86_64, linux arm64, macOS arm64.'
         type: string
-        default: '[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-24.04"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-24.04-arm"},{"target":"aarch64-apple-darwin","os":"macos-14"}]'
+        default: '[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-24.04"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-24.04-arm"},{"target":"aarch64-apple-darwin","os":"macos-latest"}]'
       working-directory:
         description: Directory of the crate or workspace, relative to the repo root.
         type: string

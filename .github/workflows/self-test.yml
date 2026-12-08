@@ -287,7 +287,7 @@ jobs:
     uses: ./.github/workflows/outsider.yml
     with:
       script: fixtures/release/outsider/ok.sh
-      runs-on: macos-14
+      runs-on: macos-latest
       container: ""
       ref: ${{ github.event.pull_request.head.sha || github.sha }}
   outsider-skip:
