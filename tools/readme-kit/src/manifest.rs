@@ -152,7 +152,10 @@ pub fn parse(text: &str, origin: &str) -> Result<Manifest, String> {
 }
 
 pub fn load(repo: &Path) -> Result<Manifest, String> {
-    let path = repo.join(".github/readme.toml");
+    // `.github/readme.*` is what GitHub takes for the README (a profile showed the toml instead of README.md), so the
+    // manifest lives in `.github/readme/`; the old place still loads so repos move when they next touch it.
+    let moved = repo.join(".github/readme/readme.toml");
+    let path = if moved.exists() { moved } else { repo.join(".github/readme.toml") };
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     parse(&text, &path.display().to_string())
 }
@@ -177,5 +180,18 @@ mod tests {
     fn cols_and_show_are_checked() {
         assert!(err("[demo]\ncols = 0").contains("cols"));
         assert!(err("[demo]\ntranscript = \"d\"\nshow = \"5-2\"").contains("show"));
+    }
+
+    #[test]
+    fn loads_the_manifest_from_either_place() {
+        let body = "name = \"x\"\npromise = \"p\"\nkind = \"tool\"\n";
+        let d = std::env::temp_dir().join(format!("readme-kit-manifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".github/readme")).unwrap();
+        std::fs::write(d.join(".github/readme.toml"), body.replace("\"x\"", "\"old\"")).unwrap();
+        assert_eq!(super::load(&d).unwrap().name, "old");
+        std::fs::write(d.join(".github/readme/readme.toml"), body).unwrap();
+        assert_eq!(super::load(&d).unwrap().name, "x");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

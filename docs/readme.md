@@ -5,7 +5,7 @@ One look and one structure for the README of every public repo, produced by `too
 
 ## What a README carries, in order
 
-1. **Banner**: `.github/readme/banner-{light,dark}.svg` in a `<picture>`, drawn from `.github/readme.toml`: the name,
+1. **Banner**: `.github/readme/banner-{light,dark}.svg` in a `<picture>`, drawn from `.github/readme/readme.toml`: the name,
    the tags, and on the right the first lines of the real demo, fading out. Paper and graphite with one amber edge,
    the accent of hrabovskyi.online.
 2. **Badges** (optional, one line): each one links to what it measures (CI run, package page, licence).
@@ -27,7 +27,7 @@ Other sections go anywhere between. No emoji in headings, no selling words (the 
 cargo build --release --manifest-path tools/readme-kit/Cargo.toml   # in a checkout of this repo
 KIT=$PWD/tools/readme-kit/target/release/readme-kit
 cd ../your-repo
-$EDITOR .github/readme.toml        # name, promise, kind, tags, [demo], [quickstart] image
+$EDITOR .github/readme/readme.toml        # name, promise, kind, tags, [demo], [quickstart] image
 $KIT record                        # or: $KIT render, when the demo is a transcript or an image
 $KIT snippet banner; $KIT snippet demo   # paste into README.md
 $KIT check && $KIT prove           # prove needs Docker
@@ -39,7 +39,7 @@ Then add `.github/workflows/readme.yml`:
 name: readme
 on:
   pull_request:
-    paths: [README.md, ".github/readme.toml", ".github/readme/**", ".github/workflows/readme.yml"]
+    paths: [README.md, ".github/readme/readme.toml", ".github/readme/**", ".github/workflows/readme.yml"]
   push:
     branches: [main]
   schedule:
@@ -55,6 +55,8 @@ jobs:
 ```
 
 ## readme.toml
+
+It lives at `.github/readme/readme.toml`, not `.github/readme.toml`: GitHub takes any `.github/readme.*` file as the README, and on a profile repo it showed the toml instead of README.md. The kit still reads the old path.
 
 ```toml
 name = "chargehand"                  # as on GitHub
