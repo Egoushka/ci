@@ -1,0 +1,11 @@
+[package]
+name = "readme-kit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+
+[profile.release]
+strip = true
+opt-level = "s"

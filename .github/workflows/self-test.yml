@@ -69,6 +69,20 @@ jobs:
       ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       run-on-owner-prs: true
 
+  # README system: the fixture README conforms and its quickstart clones this checkout in a clean container.
+  readme:
+    uses: ./.github/workflows/readme.yml
+    with:
+      directory: fixtures/readme
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  readme-kit-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --manifest-path tools/readme-kit/Cargo.toml
+
   # paths input: nothing changed under the glob, so the job must pass and report ran=false (pull requests only).
   paths-nomatch:
     if: github.event_name == 'pull_request'
@@ -141,7 +155,7 @@ jobs:
 
   self-test:
     if: always()
-    needs: [lint, unit, node, go, python, rust, dotnet, paths-nomatch-assert, owner-gate-assert, agent-checks, automerge-noop-assert, release-please-dry]
+    needs: [lint, unit, node, go, python, rust, dotnet, readme, readme-kit-unit, paths-nomatch-assert, owner-gate-assert, agent-checks, automerge-noop-assert, release-please-dry]
     runs-on: ubuntu-latest
     steps:
       - env:

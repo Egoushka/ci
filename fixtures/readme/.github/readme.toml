@@ -1,0 +1,12 @@
+# Self-test fixture for the readme reusable: a conforming README whose quickstart clones this repo (served from the
+# checkout by `prove`) and runs a script from it.
+name = "ci"
+promise = "A fixture README that conforms, so the readme workflow is proven on every change."
+kind = "tool"
+tags = ["fixture"]
+
+[[demo.step]]
+cmd = "sh hello.sh"
+
+[quickstart]
+image = "buildpack-deps:stable-scm"

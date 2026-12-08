@@ -1,0 +1,63 @@
+# Reusable README check (tools/readme-kit). A repo calls it from .github/workflows/readme.yml; see docs/readme.md.
+# Two jobs: `conform` checks the README against the system (hero, promise, demo, sections, badges, words, links, and
+# that the generated SVGs match readme.toml); `quickstart` runs the ## Quickstart commands in a clean container of the
+# manifest's image, with a clone of the repo's GitHub URL reading this checkout.
+name: readme
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref of Egoushka/ci whose readme-kit runs; callers pinned to @v1 pass v1.
+        type: string
+        default: v1
+      directory:
+        description: Directory of the README and .github/readme.toml, relative to the repo root.
+        type: string
+        default: "."
+      prove:
+        description: Also run the quickstart in a clean container.
+        type: boolean
+        default: true
+      runs-on:
+        description: 'JSON for runs-on. Empty: ["ubuntu-latest"], which has Docker and Rust; the CI_RUNS_ON pool is not assumed to have Docker.'
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Job timeout. 0 takes the CI_TIMEOUT_MINUTES variable, else 360, GitHub's own ceiling for a job (no value of ours).
+        type: number
+        default: 0
+permissions:
+  contents: read
+jobs:
+  readme:
+    runs-on: ${{ fromJSON(inputs.runs-on || '["ubuntu-latest"]') }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    concurrency:
+      group: reusable-readme-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: repo
+      - name: Fetch readme-kit (Egoushka/ci)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Egoushka/ci
+          ref: ${{ inputs.ci-ref }}
+          path: ci-tools
+          persist-credentials: false
+      - name: Build readme-kit
+        run: cargo build --release --locked --quiet --manifest-path ci-tools/tools/readme-kit/Cargo.toml
+      - name: Conform
+        run: ci-tools/tools/readme-kit/target/release/readme-kit check --repo "repo/$DIR"
+        env:
+          DIR: ${{ inputs.directory }}
+      - name: Quickstart in a clean container
+        if: inputs.prove
+        run: ci-tools/tools/readme-kit/target/release/readme-kit prove --repo "repo/$DIR"
+        env:
+          DIR: ${{ inputs.directory }}
