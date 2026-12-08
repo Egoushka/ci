@@ -149,7 +149,7 @@ fn files(repo: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         if !m.specimen.is_empty() { demo_lines(&m.specimen.join("\n"), m.demo_cols) } else { demo.clone() };
     let mut out = Vec::new();
     for t in [&svg::LIGHT, &svg::DARK] {
-        out.push((dir.join(format!("banner-{}.svg", t.name)), svg::banner(&m, &specimen, t)));
+        out.push((dir.join(format!("banner-{}.svg", t.name)), svg::banner(&m, &specimen, t, matches!(m.kind, manifest::Kind::Profile) && m.specimen.is_empty())));
         if !demo.is_empty() {
             let title = m.demo_title.clone().unwrap_or_else(|| m.name.clone());
             out.push((dir.join(format!("demo-{}.svg", t.name)), svg::terminal(&title, &demo, t)));
@@ -161,7 +161,7 @@ fn files(repo: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 
 /// 1280x640 card for the repository's social preview: the dark banner, then the promise in words.
 fn social(m: &manifest::Manifest, specimen: &[Vec<Span>]) -> String {
-    let banner = svg::banner(m, specimen, &svg::DARK);
+    let banner = svg::banner(m, specimen, &svg::DARK, false);
     let inner = banner.trim_end().trim_end_matches("</svg>");
     let inner = &inner[inner.find('>').map(|i| i + 1).unwrap_or(0)..];
     let mut lines = vec![String::new()];

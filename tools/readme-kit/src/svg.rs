@@ -57,11 +57,13 @@ fn fmt(v: f64) -> String {
 
 /// Banner: 1280x320. Left: owner/name label, the name large, the tags. Right: a specimen of the real thing (the first
 /// lines of the recorded demo, or the manifest's `specimen`), fading out, so each banner is drawn from its own product.
-pub fn banner(m: &Manifest, specimen: &[Vec<Span>], t: &Theme) -> String {
-    let (w, h) = (1280.0, 320.0);
+pub fn banner(m: &Manifest, specimen: &[Vec<Span>], t: &Theme, compact: bool) -> String {
+    // A profile banner with no specimen is a slim strip (name, label, tags): it should sit in GitHub's page, not fill it.
+    let (w, h) = (1280.0, if compact { 190.0 } else { 320.0 });
+    let label_y = if compact { 54.0 } else { 86.0 };
     let pad = 64.0;
     let left_w = if specimen.is_empty() { w - 2.0 * pad } else { 600.0 };
-    let name_size = (left_w / (m.name.chars().count() as f64 * SANS_BOLD_EM)).min(104.0);
+    let name_size = (left_w / (m.name.chars().count() as f64 * SANS_BOLD_EM)).min(if compact { 60.0 } else { 104.0 });
     let mut s = String::new();
     s.push_str(&format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{}">"#,
@@ -103,13 +105,13 @@ pub fn banner(m: &Manifest, specimen: &[Vec<Span>], t: &Theme) -> String {
 
     let label = format!("{}/{}", m.owner.to_lowercase(), m.name);
     s.push_str(&format!(
-        r#"<text x="{pad}" y="86" font-family="{MONO}" font-size="20" fill="{}">{}</text>"#,
+        r#"<text x="{pad}" y="{label_y}" font-family="{MONO}" font-size="20" fill="{}">{}</text>"#,
         t.muted,
         esc(&label)
     ));
     s.push_str(&format!(
         r#"<text x="{pad}" y="{}" font-family="{SANS}" font-size="{}" font-weight="700" letter-spacing="{}" fill="{}">{}</text>"#,
-        fmt(86.0 + 28.0 + name_size * 0.92),
+        fmt(label_y + if compact { 22.0 } else { 28.0 } + name_size * 0.92),
         fmt(name_size),
         fmt(-name_size * 0.03),
         t.ink,
@@ -118,7 +120,7 @@ pub fn banner(m: &Manifest, specimen: &[Vec<Span>], t: &Theme) -> String {
     if !m.tags.is_empty() {
         s.push_str(&format!(
             r#"<text x="{pad}" y="{}" font-family="{MONO}" font-size="20" fill="{}">"#,
-            h - 58.0,
+            h - if compact { 30.0 } else { 58.0 },
             t.muted
         ));
         for (i, tag) in m.tags.iter().enumerate() {
