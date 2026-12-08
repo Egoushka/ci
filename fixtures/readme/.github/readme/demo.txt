@@ -1,0 +1,2 @@
+$ sh hello.sh
+hello from the readme fixture
