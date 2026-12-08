@@ -4,7 +4,7 @@
 # checkout): from the published tag `v1` only, it reads the README, takes every workflow it tells a caller to use,
 # fetches that file at v1 and checks that it exists, is a callable workflow, parses, and has every input the README's
 # example passes. No published release is a failure, not a skip.
-# Optional: GH_TOKEN raises the GitHub API rate limit; it is never required.
+# No GitHub API call and no login: public pages and raw files only.
 set -euo pipefail
 
 repo=Egoushka/ci
@@ -21,21 +21,15 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
 command -v curl >/dev/null || fail "curl is required on the machine"
 
-auth=()
-[ -z "${GH_TOKEN:-}" ] || auth=(-H "Authorization: Bearer $GH_TOKEN")
-
 echo "== latest release of $repo"
-code=$(curl -sS -o "$work/latest.json" -w '%{http_code}' ${auth[@]+"${auth[@]}"} \
-  -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/releases/latest") \
-  || fail "could not reach the GitHub API"
-case "$code" in
-  200) ;;
-  404) fail "$repo has no published release yet; there is nothing to call" ;;
-  403 | 429) fail "GitHub API rate limit (HTTP $code); set GH_TOKEN and retry" ;;
-  *) fail "GitHub API answered HTTP $code" ;;
+# github.com/<repo>/releases/latest redirects to the tag page of the latest release (and to the releases list when there
+# is none). It is not the API, so it has no per-address rate limit that a shared machine can exhaust.
+final=$(curl -sSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") \
+  || fail "could not reach github.com"
+case "$final" in
+  */releases/tag/*) latest=${final##*/releases/tag/} ;;
+  *) fail "$repo has no published release yet; there is nothing to call" ;;
 esac
-latest=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$work/latest.json" | head -n 1)
-[ -n "$latest" ] || fail "the latest release has no tag_name"
 echo "latest: $latest"
 case "$latest" in
   "$tag".*) ;;
