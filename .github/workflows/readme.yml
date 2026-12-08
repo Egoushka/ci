@@ -11,7 +11,7 @@ on:
         type: string
         default: v1
       directory:
-        description: Directory of the README and .github/readme.toml, relative to the repo root.
+        description: Directory of the README and .github/readme/readme.toml, relative to the repo root.
         type: string
         default: "."
       prove:
