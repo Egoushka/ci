@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <PackageId>Fx.Lib</PackageId>
+    <Description>Fixture package for the release self-test.</Description>
+    <Authors>fixture</Authors>
+  </PropertyGroup>
+</Project>

@@ -139,9 +139,182 @@ jobs:
       dry-run: true
       release-type: simple
 
+  # Release reusables in dry-run mode: they build, render install.sh, SHA256SUMS and the notes, and upload them as workflow
+  # artifacts (release-assets-*); no release is created. rel-assert installs from the rendered install.sh and checks nothing was published.
+  rel-rust:
+    uses: ./.github/workflows/release-binary-rust.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      binary: fxbin
+      working-directory: fixtures/release/rust
+      tag: v0.0.0-selftest
+      dry-run: true
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  rel-go:
+    uses: ./.github/workflows/release-binary-go.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      binary: fxbin
+      version-var: main.version
+      working-directory: fixtures/release/go
+      tag: v0.0.0-selftest
+      dry-run: true
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  rel-dotnet:
+    uses: ./.github/workflows/release-binary-dotnet.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      binary: fxbin
+      project: fixtures/release/dotnet/fxbin.csproj
+      dotnet-version: 8.0.x
+      tag: v0.0.0-selftest
+      dry-run: true
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  rel-nuget:
+    uses: ./.github/workflows/release-nuget.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      projects: fixtures/release/nuget/fxlib.csproj
+      dotnet-version: 8.0.x
+      tag: v0.0.0-selftest
+      dry-run: true
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  rel-python:
+    uses: ./.github/workflows/release-python.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      working-directory: fixtures/release/python
+      tag: v0.0.0-selftest
+      dry-run: true
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  rel-files:
+    uses: ./.github/workflows/release-files.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      name: fxfiles
+      working-directory: fixtures/release/files
+      include: |
+        one.txt
+        two.txt
+      tag: v0.0.0-selftest
+      dry-run: true
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  rel-notes:
+    uses: ./.github/workflows/release-notes.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      tag: v0.0.0-selftest
+      dry-run: true
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  rel-assert:
+    needs: [rel-rust, rel-go, rel-dotnet, rel-nuget, rel-python, rel-files, rel-notes]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-assets-*
+          path: assets
+      - name: Rendered install.sh installs and runs each binary
+        run: |
+          set -eu
+          for kind in rust go dotnet; do
+            d=$PWD/assets/release-assets-binary-$kind
+            ls "$d"
+            [ -s "$d/SHA256SUMS" ] && [ -s "$d/RELEASE-NOTES.md" ] || { echo "::error::$kind: SHA256SUMS or RELEASE-NOTES.md missing"; exit 1; }
+            dest=$(mktemp -d)
+            INSTALL_BASE_URL="file://$d" INSTALL_DIR="$dest" sh "$d/install.sh"
+            "$dest/fxbin" | grep -q 'fxbin ok' || { echo "::error::$kind: installed binary did not run"; exit 1; }
+          done
+      - name: Every kind produced its notes and checksums
+        run: |
+          set -eu
+          for kind in nuget python files notes; do
+            d=assets/release-assets-$kind
+            ls "$d"
+            [ -s "$d/RELEASE-NOTES.md" ] || { echo "::error::$kind: RELEASE-NOTES.md missing"; exit 1; }
+          done
+          for kind in nuget python files; do [ -s "assets/release-assets-$kind/SHA256SUMS" ] || { echo "::error::$kind: SHA256SUMS missing"; exit 1; }; done
+      - name: A dry run publishes nothing
+        run: |
+          if gh release view v0.0.0-selftest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then echo "::error::dry run created a release"; exit 1; fi
+          if git ls-remote --exit-code --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/tags/v0.0.0-selftest > /dev/null 2>&1; then echo "::error::dry run created a tag"; exit 1; fi
+
+  # outsider.yml: the default container, no container on a Linux runner, macOS without a container, and a skip. A failing script is covered by tests/test_ci.py.
+  outsider-ok:
+    uses: ./.github/workflows/outsider.yml
+    with:
+      script: fixtures/release/outsider/ok.sh
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  outsider-bare:
+    uses: ./.github/workflows/outsider.yml
+    with:
+      script: fixtures/release/outsider/ok.sh
+      container: ""
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  outsider-mac:
+    uses: ./.github/workflows/outsider.yml
+    with:
+      script: fixtures/release/outsider/ok.sh
+      runs-on: macos-14
+      container: ""
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  outsider-skip:
+    uses: ./.github/workflows/outsider.yml
+    with:
+      script: fixtures/release/outsider/skip.sh
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  outsider-skip-assert:
+    needs: outsider-skip
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          SKIPPED: ${{ needs.outsider-skip.outputs.skipped }}
+        run: |
+          [ "$SKIPPED" = true ] || { echo "::error::expected skipped=true, got '$SKIPPED'"; exit 1; }
+  outsider-ok-assert:
+    needs: outsider-ok
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          SKIPPED: ${{ needs.outsider-ok.outputs.skipped }}
+        run: |
+          [ "$SKIPPED" = false ] || { echo "::error::expected skipped=false, got '$SKIPPED'"; exit 1; }
+
   self-test:
     if: always()
-    needs: [lint, unit, node, go, python, rust, dotnet, paths-nomatch-assert, owner-gate-assert, agent-checks, automerge-noop-assert, release-please-dry]
+    needs: [lint, unit, node, go, python, rust, dotnet, paths-nomatch-assert, owner-gate-assert, agent-checks, automerge-noop-assert, release-please-dry, rel-assert, outsider-bare, outsider-mac, outsider-ok-assert, outsider-skip-assert]
     runs-on: ubuntu-latest
     steps:
       - env:

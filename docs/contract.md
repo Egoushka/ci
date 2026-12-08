@@ -42,6 +42,24 @@ Needs the variable `RELEASE_APP_ID` (or input `app-id`) and the secret `RELEASE_
 
 Builds and pushes a container image on the runner pool; see the header of `.github/workflows/image.yml` for its inputs. Callers are pinned by sha.
 
+## Release workflows and outsider
+
+`release-binary-rust`, `release-binary-go`, `release-binary-dotnet`, `release-nuget`, `release-python`, `release-files` and `release-notes` cut a GitHub release from a pushed `v*.*.*` tag (or `workflow_dispatch` with `tag`). The caller passes `secrets: inherit` and grants `contents`, `packages`, `id-token` and `attestations` write (a called job cannot ask for more than the caller grants). Every one takes `tag` (empty: the pushed tag; `vX.Y.Z` or `vX.Y.Z-suffix`, a suffix makes a prerelease), `dry-run` (build, render and upload workflow artifacts `release-assets-<kind>`, create no release), `ci-ref` (ref of this repo that supplies the publish action; `v1` by default, pin it like the `uses:` line) and `timeout-minutes` (0: the `CI_TIMEOUT_MINUTES` variable). Outputs: `tag`, `release-url`.
+
+| Workflow | Inputs | Assets |
+|---|---|---|
+| `release-binary-rust` | `binary`, `package`, `features`, `targets` (JSON of target and runner; default linux x86_64, linux arm64, macOS arm64), `working-directory` | `<binary>-<tag>-<target>.tar.gz` and `.sha256` per target, `SHA256SUMS`, `install.sh` |
+| `release-binary-go` | `binary`, `package`, `version-var` (ldflags -X target), `working-directory` | same |
+| `release-binary-dotnet` | `binary`, `project`, `runtimes` (JSON of rids), `dotnet-version` | same, self-contained single file |
+| `release-nuget` | `projects`, `nuget-user` (trusted publishing), `dotnet-version`; optional secret `NUGET_API_KEY` | `.nupkg`, `SHA256SUMS`; pushed to nuget.org only with the key or `nuget-user` |
+| `release-python` | `python-version`, `pypi` (publish with trusted publishing), `working-directory` | sdist and wheel, `SHA256SUMS` |
+| `release-files` | `name`, `include` (newline-separated globs), `working-directory` | `<name>-<tag>.tar.gz`, `SHA256SUMS` |
+| `release-notes` | none | notes only |
+
+`install.sh` is rendered per release (`curl -fsSL .../releases/latest/download/install.sh | sh`): it picks the archive by `uname`, verifies the sha256 and refuses on a mismatch, and honours `VERSION`, `INSTALL_DIR` and `INSTALL_BASE_URL`. Release notes are GitHub's generated notes; commits marked `!` or with a `BREAKING CHANGE:` footer since the previous stable tag open the notes with an `Upgrading` section. Binaries of public repos get a build-provenance attestation.
+
+`outsider` runs a repo's own script the way a stranger would: no checkout, empty environment, non-root user, in a container. Inputs: `script` (`.github/outsider.sh`), `timeout-minutes` (0: `CI_TIMEOUT_MINUTES`), `runs-on` (`ubuntu-24.04`, or a JSON array), `container` (`ubuntu:24.04`; empty string runs on the runner itself, for `macos-14`). Output `skipped`: true when the script printed a line starting `OUTSIDER-SKIP:`. A non-zero exit fails the job; whether a skip is acceptable is the caller's call. Diagnostics: `docs/diagnostics.md`.
+
 ## Versions
 
 `vX.Y.Z` tags are immutable and each has a GitHub release; `vX` moves to the latest release of that major. A breaking change (an input removed or its meaning changed, a permission added) is a new major.

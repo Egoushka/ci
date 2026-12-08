@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Helpers for the release-* reusables: previous tag, upgrade notes, SHA256SUMS, install.sh rendering. Stdlib only.
+
+  release-tool previous --tag vX.Y.Z [--ref HEAD]
+  release-tool notes --tag vX.Y.Z [--ref HEAD] [--generated FILE] [--upgrading-only]   Upgrading section (when breaking commits) then the generated notes
+  release-tool sums DIR                                             SHA256SUMS over the assets in DIR
+  release-tool install --binary B --repo OWNER/NAME --tag vX.Y.Z --target T [--target T ...]   install.sh from templates/install.sh.in
+"""
+import argparse, hashlib, re, subprocess, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TAG_RE = re.compile(r"^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
+WORD_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+BREAKING_SUBJECT = re.compile(r"^\w+(\([^)]*\))?!:")
+BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:\s*(.*)$", re.M)
+
+
+def git(*args, cwd=None):
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"release-tool: git {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def previous_tag(tag, ref="HEAD", cwd=None):
+    """Latest version tag merged into ref other than tag; a stable tag skips prereleases."""
+    tags = git("-c", "versionsort.suffix=-", "tag", "--merged", ref, "--list", "v*", "--sort=-v:refname", cwd=cwd).split()
+    tags = [t for t in tags if t != tag and TAG_RE.match(t)]
+    if "-" not in tag:
+        tags = [t for t in tags if "-" not in t]
+    return tags[0] if tags else ""
+
+
+def breaking_commits(prev, ref="HEAD", cwd=None):
+    rng = f"{prev}..{ref}" if prev else ref
+    out = git("log", "--format=%h%x1f%s%x1f%b%x1e", rng, cwd=cwd)
+    found = []
+    for rec in out.split("\x1e"):
+        if not rec.strip():
+            continue
+        short, subject, body = rec.strip("\n").split("\x1f", 2)
+        footer = BREAKING_FOOTER.search(body)
+        if BREAKING_SUBJECT.match(subject) or footer:
+            found.append((short, subject, footer.group(1).strip() if footer else ""))
+    return found
+
+
+def upgrading_section(prev, commits):
+    if not commits:
+        return ""
+    since = f" since {prev}" if prev else ""
+    lines = ["## Upgrading", "", f"Breaking changes{since}; read these before you upgrade:", ""]
+    for short, subject, note in commits:
+        lines.append(f"- {subject} ({short})")
+        if note:
+            lines.append(f"  - {note}")
+    return "\n".join(lines) + "\n"
+
+
+def notes(tag, ref="HEAD", generated="", cwd=None):
+    prev = previous_tag(tag, ref, cwd)
+    section = upgrading_section(prev, breaking_commits(prev, ref, cwd))
+    generated = generated.strip("\n")
+    return "\n".join(p for p in (section, generated) if p) + "\n"
+
+
+def sums(directory):
+    d = Path(directory)
+    lines = []
+    for f in sorted(d.iterdir(), key=lambda p: p.name.encode()):
+        if f.is_file() and f.name != "SHA256SUMS" and not f.name.endswith(".sha256"):
+            lines.append(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}")
+    (d / "SHA256SUMS").write_text("\n".join(lines) + ("\n" if lines else ""))
+    return lines
+
+
+def key_of(target):
+    """The uname-derived key (os-arch) a target name stands for, or None (musl and unknown targets are not installable by uname)."""
+    t = target.lower()
+    if "musl" in t:
+        return None
+    if re.search(r"linux", t):
+        os_ = "linux"
+    elif re.search(r"darwin|apple|osx|macos", t):
+        os_ = "darwin"
+    else:
+        return None
+    if re.search(r"aarch64|arm64", t):
+        arch = "arm64"
+    elif re.search(r"x86_64|amd64|x64", t):
+        arch = "x86_64"
+    else:
+        return None
+    return f"{os_}-{arch}"
+
+
+def install_sh(binary, repo, tag, targets):
+    for label, value, rx in (("binary", binary, WORD_RE), ("tag", tag, TAG_RE), ("repo", repo, re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"))):
+        if not rx.match(value):
+            sys.exit(f"release-tool: bad {label} {value!r}")
+    entries = {}
+    for t in targets:
+        if not WORD_RE.match(t):
+            sys.exit(f"release-tool: bad target {t!r}")
+        k = key_of(t)
+        if k and k not in entries:
+            entries[k] = t
+    if not entries:
+        sys.exit("release-tool: no installable target")
+    text = (ROOT / "templates/install.sh.in").read_text()
+    case_lines = "\n".join(f"    {k}) echo {t} ;;" for k, t in sorted(entries.items()))
+    text = re.sub(r"^[ \t]*# @MAP@[ \t]*$", lambda _: case_lines, text, flags=re.M)
+    for k, v in (("@BINARY@", binary), ("@REPO@", repo), ("@TAG@", tag)):
+        text = text.replace(k, v)
+    return text
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in ("previous", "notes"):
+        s = sub.add_parser(name)
+        s.add_argument("--tag", required=True)
+        s.add_argument("--ref", default="HEAD")
+        if name == "notes":
+            s.add_argument("--generated", default="")
+            s.add_argument("--upgrading-only", action="store_true")
+    sub.add_parser("sums").add_argument("dir")
+    s = sub.add_parser("install")
+    s.add_argument("--binary", required=True)
+    s.add_argument("--repo", required=True)
+    s.add_argument("--tag", required=True)
+    s.add_argument("--target", action="append", required=True)
+    a = p.parse_args(argv)
+    if a.cmd == "previous":
+        print(previous_tag(a.tag, a.ref))
+    elif a.cmd == "notes":
+        gen = Path(a.generated).read_text() if a.generated and Path(a.generated).is_file() else ""
+        if a.upgrading_only:
+            prev = previous_tag(a.tag, a.ref)
+            sys.stdout.write(upgrading_section(prev, breaking_commits(prev, a.ref)))
+        else:
+            sys.stdout.write(notes(a.tag, a.ref, gen))
+    elif a.cmd == "sums":
+        print("\n".join(sums(a.dir)))
+    else:
+        sys.stdout.write(install_sh(a.binary, a.repo, a.tag, a.target))
+
+
+if __name__ == "__main__":
+    main()
