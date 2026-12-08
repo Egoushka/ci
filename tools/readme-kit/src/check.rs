@@ -255,6 +255,10 @@ pub fn demo_html(m: &Manifest) -> Option<String> {
 
 pub fn check(doc: &Doc, m: &Manifest, repo: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
+    // GitHub takes any `.github/readme.*` file as the README and shows it instead of README.md (a profile showed its toml).
+    if repo.join(".github/readme.toml").exists() {
+        out.push(f("manifest", "`.github/readme.toml` is taken by GitHub as the README: `git mv .github/readme.toml .github/readme/readme.toml`"));
+    }
     // What GitHub shows: code and comments are out, so a snippet pasted inside a fence or a comment does not count.
     let prose = doc.prose();
     let text = prose.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
@@ -778,5 +782,20 @@ mod tests {
         assert_eq!(rules(&g.replace("A.", "Put `<!--` blazing `-->` here."), &m), vec!["words"]);
         let help = g.replace("[Issues](https://github.com/o/x/issues)", "`[Issues](https://github.com/o/x/issues)`");
         assert_eq!(rules(&help, &m), vec!["help"]);
+    }
+
+    #[test]
+    fn the_old_manifest_path_is_refused() {
+        let m = manifest("tool");
+        let d = std::env::temp_dir().join(format!("readme-kit-oldpath-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".github/readme")).unwrap();
+        for f in ["banner-light", "banner-dark", "demo-light", "demo-dark"] {
+            std::fs::write(d.join(format!(".github/readme/{f}.svg")), "<svg/>").unwrap();
+        }
+        assert!(check(&Doc::new(&good(&m)), &m, &d).is_empty());
+        std::fs::write(d.join(".github/readme.toml"), "").unwrap();
+        let found: Vec<_> = check(&Doc::new(&good(&m)), &m, &d).into_iter().map(|f| f.rule).collect();
+        assert_eq!(found, vec!["manifest"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
