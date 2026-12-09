@@ -42,6 +42,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - uses: Egoushka/agent-checks@8c25e6a5a222fdf5107a96490ce40f96702a0747 # main after v0.1.6: venv install, no pipx (absent on the nickel pool)
+      - uses: Egoushka/agent-checks@c907cf64020cc7b893d2c01990658ecb0c254155 # main after v0.1.6: venv install, no pipx (absent on the nickel pool)
         with:
           base: ${{ inputs.base }}
