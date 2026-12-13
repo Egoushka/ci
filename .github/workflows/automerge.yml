@@ -1,11 +1,12 @@
 # This repo's own Dependabot auto-merge: the workflows it updates (github-actions) are checked by self-test.
+# workflow_run on Dependabot's branches only: this repo has no required check, so the reusable's `pull_request` path only ever
+# answered "waiting", and a human's PR started a run for nothing.
 name: dependabot-automerge
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   workflow_run:
     workflows: [self-test]
     types: [completed]
+    branches: ['dependabot/**']
 permissions:
   contents: write
   pull-requests: write
