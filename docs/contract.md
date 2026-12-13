@@ -28,7 +28,7 @@ Output: `ran` (`true`, `false` when `paths` matched nothing, empty when skipped)
 
 ## dependabot-automerge
 
-Caller grants `contents: write`, `pull-requests: write`, `checks: read`, `statuses: read` and listens to `pull_request` (opened, synchronize, reopened) and `workflow_run` (completed) of every workflow that runs on pull requests. Inputs: `merge-method` (squash), `update-types` (`patch,minor`), `allow-zero-minor` (false). Optional secret `MERGE_TOKEN`. Output `decision`: ignored, held, armed, waiting, failed, no-checks, merged. The job is skipped for any actor that is not Dependabot, so a human's pull request spends no runner. Never merges when no check ran.
+Caller grants `contents: write`, `pull-requests: write`, `checks: read`, `statuses: read` and listens to `workflow_run` (completed) of every workflow that runs on pull requests, with `branches: ['dependabot/**']` so a human's pull request starts nothing. A repo whose workflows never run on pull requests has no automerge workflow: nothing would ever run for it to merge on. The `pull_request` trigger (opened, synchronize, reopened) is only for a base branch with a required status check, where it arms native auto-merge; without one it answers `waiting` and costs a run per push. Inputs: `merge-method` (squash), `update-types` (`patch,minor`), `allow-zero-minor` (false). Optional secret `MERGE_TOKEN`. Output `decision`: ignored, held, armed, waiting, failed, no-checks, merged. The job is skipped for any actor that is not Dependabot, so a human's pull request spends no runner. Never merges when no check ran.
 
 ## agent-checks
 

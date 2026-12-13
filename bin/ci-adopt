@@ -59,7 +59,7 @@ def pr_workflow_names(wf_dir, skip):
 def automerge(c, names):
     wf = ", ".join(names) if names else "ci"
     return (f"# Calls the reusable in {c['repo']}; change inputs there, not copies of the logic here (docs/contract.md).\n"
-            f"name: dependabot-automerge\non:\n  pull_request:\n    types: [opened, synchronize, reopened]\n  workflow_run:\n    workflows: [{wf}]\n    types: [completed]\n"
+            f"name: dependabot-automerge\non:\n  workflow_run:\n    workflows: [{wf}]\n    types: [completed]\n    branches: ['dependabot/**']\n"
             f"permissions:\n  contents: write\n  pull-requests: write\n  checks: read\n  statuses: read\n"
             f"jobs:\n  automerge:\n    uses: {c['repo']}/.github/workflows/dependabot-automerge.yml@{c['ref']}\n    secrets: inherit\n")
 

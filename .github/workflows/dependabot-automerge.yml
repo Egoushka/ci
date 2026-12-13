@@ -12,11 +12,12 @@
 # pull requests, and grant the permissions below:
 #
 #   on:
-#     pull_request:
-#       types: [opened, synchronize, reopened]
 #     workflow_run:
 #       workflows: [ci]
 #       types: [completed]
+#       branches: ['dependabot/**']
+#   # Add `pull_request: {types: [opened, synchronize, reopened]}` only when the base branch has a required status check; with
+#   # none it answers "waiting" and spends a run per push for nothing.
 #   permissions: {contents: write, pull-requests: write, checks: read, statuses: read}
 #   jobs:
 #     automerge:
