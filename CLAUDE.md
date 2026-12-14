@@ -25,6 +25,7 @@ README says what it is; this file is what to know before changing it.
 - `uses:` takes no expression, so the `agent-checks` checker is pinned in its file, and a workflow cannot learn its own ref. That is why the stack and release workflows take `ci-ref` and check this repo out themselves; `@v1` callers get `ci-ref: v1`.
 - `check_suite` does not fire for suites made by GitHub Actions, so automerge uses `pull_request` (arms native auto-merge behind a required check) and `workflow_run` (one look at every check, then merge).
 - A merge made with `GITHUB_TOKEN` starts no push workflow. The optional secret `MERGE_TOKEN` is the way round.
+- The nickel runner's disk is tmpfs: `/home/runner` 1 GiB, `/tmp` 2 GiB, `/work` 4 GiB (homelab `stacks/ci-dispatch/src/spec.go`). A job that installs a big toolchain (the Android SDK: build-tools 36 plus platform 37.1) dies there with "No space left on device" (approvals `android`, 2026-12-13, and its re-run). Such a job pins a GitHub-hosted runner in its own workflow instead of reading `CI_RUNS_ON`, and the repo keeps a test that says so (approvals `android/scripts/test/run.sh`).
 - The nickel runner pool already points package managers at the ci-cache, so `cache: true` is harmless there and useful on GitHub-hosted runners.
 - On the first release the workflows reference `@v1` of `constants-guard`, which resolves to the old tag until `release` moves it.
 
