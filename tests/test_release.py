@@ -130,6 +130,13 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertNotIn("-p:AssemblyName", text, "a global AssemblyName renames every referenced project: NuGet 'Ambiguous project name'")
         self.assertIn("-getProperty:AssemblyName", text)
 
+    def test_dotnet_releases_use_the_sdk_global_json_pins_when_no_version_is_given(self):
+        # 2026-12-14: a Dependabot bump of global.json outran the runner image and implock's release died with "Install the [10.0.405] .NET SDK"
+        for kind in ("release-nuget", "release-binary-dotnet"):
+            text = (WORKFLOWS / f"{kind}.yml").read_text()
+            self.assertIn("inputs.dotnet-version == '' && hashFiles('global.json') != ''", text, kind)
+            self.assertIn("global-json-file: global.json", text, kind)
+
     def test_fixtures_exist_for_every_kind(self):
         for d in ("rust/Cargo.toml", "go/go.mod", "dotnet/fxbin.csproj", "nuget/fxlib.csproj", "python/pyproject.toml",
                   "files/one.txt", "outsider/ok.sh", "outsider/skip.sh"):

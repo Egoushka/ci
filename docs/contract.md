@@ -50,8 +50,8 @@ Builds and pushes a container image on the runner pool; see the header of `.gith
 |---|---|---|
 | `release-binary-rust` | `binary`, `package`, `features`, `targets` (JSON of target and runner; default linux x86_64, linux arm64, macOS arm64), `working-directory` | `<binary>-<tag>-<target>.tar.gz` and `.sha256` per target, `SHA256SUMS`, `install.sh` |
 | `release-binary-go` | `binary`, `package`, `version-var` (ldflags -X target), `working-directory` | same |
-| `release-binary-dotnet` | `binary`, `project`, `runtimes` (JSON of rids), `dotnet-version` | same, self-contained single file |
-| `release-nuget` | `projects`, `nuget-user` (trusted publishing), `dotnet-version`; optional secret `NUGET_API_KEY` | `.nupkg`, `SHA256SUMS`; pushed to nuget.org only with the key or `nuget-user` |
+| `release-binary-dotnet` | `binary`, `project`, `runtimes` (JSON of rids), `dotnet-version` (empty: the SDK `global.json` pins) | same, self-contained single file |
+| `release-nuget` | `projects`, `nuget-user` (trusted publishing), `dotnet-version` (empty: the SDK `global.json` pins); optional secret `NUGET_API_KEY` | `.nupkg`, `SHA256SUMS`; pushed to nuget.org only with the key or `nuget-user` |
 | `release-python` | `python-version`, `pypi` (publish with trusted publishing), `working-directory` | sdist and wheel, `SHA256SUMS` |
 | `release-files` | `name`, `include` (newline-separated globs), `working-directory` | `<name>-<tag>.tar.gz`, `SHA256SUMS` |
 | `release-notes` | none | notes only |
