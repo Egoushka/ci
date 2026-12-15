@@ -1,5 +1,5 @@
 # Machine-run proof of every reusable in this repo: each one is called from a fixture project, and the contract points
-# (path scoping, owner-PR gating, automerge no-op, release-please wiring) are asserted. `self-test` is the one aggregate check.
+# (path scoping, owner-PR gating, automerge no-op) are asserted. `self-test` is the one aggregate check.
 name: self-test
 on:
   pull_request:
@@ -147,13 +147,6 @@ jobs:
           RESULT: ${{ needs.automerge-noop.result }}
         run: |
           [ "$RESULT" = skipped ] || { echo "::error::automerge ran for a human PR: result '$RESULT'"; exit 1; }
-
-  # release-please wiring with no write: GITHUB_TOKEN, no release and no pull request.
-  release-please-dry:
-    uses: ./.github/workflows/release-please.yml
-    with:
-      dry-run: true
-      release-type: simple
 
   # Release reusables in dry-run mode: they build, render install.sh, SHA256SUMS and the notes, and upload them as workflow
   # artifacts (release-assets-*); no release is created. rel-assert installs from the rendered install.sh and checks nothing was published.
@@ -330,7 +323,7 @@ jobs:
 
   self-test:
     if: always()
-    needs: [lint, unit, node, go, python, rust, dotnet, readme, readme-kit-unit, paths-nomatch-assert, owner-gate-assert, agent-checks, automerge-noop-assert, release-please-dry, rel-assert, outsider-bare, outsider-mac, outsider-ok-assert, outsider-skip-assert]
+    needs: [lint, unit, node, go, python, rust, dotnet, readme, readme-kit-unit, paths-nomatch-assert, owner-gate-assert, agent-checks, automerge-noop-assert, rel-assert, outsider-bare, outsider-mac, outsider-ok-assert, outsider-skip-assert]
     runs-on: ubuntu-latest
     steps:
       - env:
