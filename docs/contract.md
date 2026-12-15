@@ -34,10 +34,6 @@ Caller grants `contents: write`, `pull-requests: write`, `checks: read`, `status
 
 Pull requests only. Inputs: `base` (`auto`: the merge commit's first parent), `skip-owner-prs` (false).
 
-## release-please
-
-Needs the variable `RELEASE_APP_ID` (or input `app-id`) and the secret `RELEASE_APP_PRIVATE_KEY`; it fails at once naming what is missing. Inputs: `config-file`, `manifest-file`, `release-type`, `dry-run` (no release, no pull request, no App token). Outputs: `release-created`, `tag-name`.
-
 ## image
 
 Builds and pushes a container image on the runner pool; see the header of `.github/workflows/image.yml` for its inputs. Callers are pinned by sha.

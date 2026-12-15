@@ -7,7 +7,6 @@ Dry run by default: prints what would change as a diff and exits 0. --write writ
   ci.yml                    the stack caller, byte for byte what `ws repos apply` renders (stack.<s>.ci of the contract)
   dependabot-automerge.yml  when the repo has one: replaced by the event-driven caller
   agent-checks.yml          when the repo has one: replaced by the caller
-  release-please.yml        when the repo has one: replaced by the caller
 Any other workflow stays as it is. Stdlib only.
 """
 import argparse, difflib, re, sys, tomllib
@@ -70,12 +69,6 @@ def agent_checks(c):
             f"jobs:\n  agent-checks:\n    uses: {c['repo']}/.github/workflows/agent-checks.yml@{c['ref']}\n")
 
 
-def release_please(c):
-    return (f"# Calls the reusable in {c['repo']} (docs/contract.md).\n"
-            f"name: release-please\non:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n"
-            f"jobs:\n  release-please:\n    uses: {c['repo']}/.github/workflows/release-please.yml@{c['ref']}\n    secrets: inherit\n")
-
-
 def plan(repo, stack, contract):
     wf = repo / ".github/workflows"
     c = contract["ci"]
@@ -87,8 +80,6 @@ def plan(repo, stack, contract):
         notes.append(f"stack {stack or 'not detected'}: no reusable in the contract, ci.yml left alone")
     if (wf / "agent-checks.yml").is_file():
         out["agent-checks.yml"] = agent_checks(c)
-    if (wf / "release-please.yml").is_file():
-        out["release-please.yml"] = release_please(c)
     if (wf / "dependabot-automerge.yml").is_file():
         names = pr_workflow_names(wf, {"dependabot-automerge.yml", *out})   # the rewritten callers are added below
         for f, n in (("ci.yml", "ci"), ("agent-checks.yml", "agent-checks")):

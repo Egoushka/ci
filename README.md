@@ -75,7 +75,7 @@ Then add the caller workflow from [docs/readme.md](docs/readme.md), which runs `
   superseded, cached.
 - `dependabot-automerge`: merges patch and minor bumps once checks are green. Event-driven, no polling loop, and a
   human's pull request spends no runner.
-- `agent-checks`, `release-please` and `image` (builds and pushes a container image) as callable workflows.
+- `agent-checks` and `image` (builds and pushes a container image) as callable workflows.
 - `release-binary-rust`, `release-binary-go`, `release-binary-dotnet`, `release-nuget`, `release-python`,
   `release-files` and `release-notes`: tag-driven releases with checksums, a rendered `install.sh` and breaking-change
   notes. `outsider` runs a repo's own script the way a stranger would, in a clean container ([contract](docs/contract.md)).
