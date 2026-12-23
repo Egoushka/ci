@@ -84,6 +84,7 @@ Then add the caller workflow from [docs/readme.md](docs/readme.md), which runs `
   units run on your machine: `bin/ci-run units go` prints the resolved units as JSON.
 - `bin/ci-adopt`: rewrites a repo's workflows to call all of this. A dry run unless given `--write`.
 - `readme-kit` (`record`, `render`, `check`, `snippet`, `quickstart`, `prove`): see [docs/readme.md](docs/readme.md).
+- `bin/blood-sarif`: converts Blood's JSON diagnostics into SARIF 2.1.0 or GitHub Actions annotations for `blood check`, `lint` and `test`; see [docs/blood-sarif.md](docs/blood-sarif.md).
 
 ## What it does not do
 

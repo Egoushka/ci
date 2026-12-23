@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""blood-sarif: turn Blood's JSON diagnostics into SARIF 2.1.0 or GitHub Actions annotations.
+
+  blood check --format=json > blood.json && blood-sarif blood.json --output blood.sarif
+  blood lint --format=json | blood-sarif --format github
+
+Reads the JSON written by `blood check`, `blood lint` or `blood test` with `--format=json`
+(or `--json`); see docs/blood-sarif.md for the shapes it understands.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+VERSION = "0.1.0"
+
+CHECK_HEADER = re.compile(r"^\[(?P<stage>[^\]]+)\]\s+(?P<kind>[A-Za-z]+)\s+(?P<code>[A-Za-z0-9_-]+):\s*(?P<rest>.*)$")
+CHECK_TAIL = re.compile(r"\s+at\s+(?P<file>.+?):(?P<line>\d+):(?P<col>\d+)(?:\s+\(expr\s+\d+\))?\s*$")
+ARROW = re.compile(r"-->\s+(?P<file>\S+):(?P<line>\d+):(?P<col>\d+)")
+DETAIL_LOCATION = re.compile(r"\((?P<file>[^()\s]+):(?P<line>\d+)(?::(?P<col>\d+))?\)")
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    level: str
+    message: str
+    file: str = ""
+    line: int = 0
+    col: int = 0
+    stage: str = ""
+
+
+def level_from_text(value: str, default: str = "warning") -> str:
+    value = (value or "").strip().lower()
+    if value in ("error", "err", "fatal", "rejected"):
+        return "error"
+    if value in ("warning", "warn"):
+        return "warning"
+    if value in ("note", "notice", "advice", "info", "information"):
+        return "note"
+    return default
+
+
+def parse_check_diagnostic(text: str, default_stage: str = "") -> Finding:
+    """Parse one diagnostic string from `blood check --format=json`.
+
+    Shape: `[stage] rejected code: message (symbol) at file:line:col (expr N)\n --> file:line:col\n ...`
+    """
+    first = text.strip().splitlines()[0] if text.strip() else text.strip()
+    stage = default_stage
+    code = "diagnostic"
+    level = "error"
+    message = first
+    file = ""
+    line = col = 0
+
+    head = CHECK_HEADER.match(first)
+    if head:
+        stage = head.group("stage") or stage
+        kind = head.group("kind")
+        code = head.group("code")
+        level = level_from_text(kind, default="error")
+        message = head.group("rest").strip()
+    tail = CHECK_TAIL.search(message)
+    if tail:
+        file, line, col = tail.group("file"), int(tail.group("line")), int(tail.group("col"))
+        message = message[: tail.start()].strip()
+    arrow = ARROW.search(text)
+    if not file and arrow:
+        file, line, col = arrow.group("file"), int(arrow.group("line")), int(arrow.group("col"))
+    if not head and "rejected" in first:
+        code = "syntax_error"
+    return Finding(code=code, level=level, message=message or first, file=file, line=line, col=col, stage=stage)
+
+
+def parse_span(span: dict) -> tuple[str, int, int]:
+    if not isinstance(span, dict):
+        return "", 0, 0
+    file = str(span.get("file") or "")
+    line = int(span.get("line") or 0)
+    col = int(span.get("col") or 0)
+    return file, line, col
+
+
+def lint_results(data: dict) -> list[Finding]:
+    findings: list[Finding] = []
+    diagnostics = data.get("diagnostics") or []
+    if diagnostics:
+        for item in diagnostics:
+            if isinstance(item, str):
+                findings.append(parse_check_diagnostic(item, "lint"))
+                continue
+            if not isinstance(item, dict):
+                continue
+            span = item.get("span") or {}
+            file, line, col = parse_span(span)
+            code = str(item.get("code") or item.get("rule") or "lint")
+            message = str(item.get("message") or code)
+            fix = str(item.get("fix") or item.get("suggestion") or "").strip()
+            if fix and fix != message:
+                message += f"\nFix: {fix}"
+            for note in item.get("notes") or []:
+                if note:
+                    message += f"\nNote: {note}"
+            findings.append(
+                Finding(
+                    code=code,
+                    level=level_from_text(str(item.get("severity") or ""), "warning"),
+                    message=message,
+                    file=file,
+                    line=line,
+                    col=col,
+                    stage=str(item.get("stage") or "lint"),
+                )
+            )
+    else:
+        for item in data.get("findings") or []:
+            if not isinstance(item, dict):
+                continue
+            span = item.get("span") or {}
+            file, line, col = parse_span(span)
+            code = str(item.get("rule") or item.get("code") or "lint")
+            message = str(item.get("message") or code)
+            fix = str(item.get("suggestion") or item.get("fix") or "").strip()
+            if fix and fix != message:
+                message += f"\nFix: {fix}"
+            for note in item.get("notes") or []:
+                if note:
+                    message += f"\nNote: {note}"
+            findings.append(
+                Finding(
+                    code=code,
+                    level=level_from_text(str(item.get("severity") or ""), "warning"),
+                    message=message,
+                    file=file,
+                    line=line,
+                    col=col,
+                    stage="lint",
+                )
+            )
+
+    dead = data.get("dead")
+    dead_items = dead.get("dead") if isinstance(dead, dict) else None
+    for item in dead_items or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("binding") or "definition")
+        kind = str(item.get("kind") or "").strip()
+        label = f" ({kind})" if kind else ""
+        lines = item.get("lines")
+        detail = f", {lines} lines" if isinstance(lines, int) and lines > 0 else ""
+        findings.append(
+            Finding(
+                code="dead_code",
+                level="warning",
+                message=f"definition `{name}`{label} has no live caller{detail}",
+                file=str(item.get("file") or ""),
+                line=int(item.get("line") or 0),
+                col=0,
+                stage="lint",
+            )
+        )
+    return findings
+
+
+def test_results(data: dict) -> list[Finding]:
+    findings: list[Finding] = []
+    for choice in data.get("choices") or []:
+        if not isinstance(choice, dict):
+            continue
+        observation = choice.get("observation") or {}
+        stop = str(observation.get("stop") or "")
+        refusal = str(choice.get("refusal") or "")
+        if stop in ("Complete", "") and not refusal:
+            continue
+        name = str(choice.get("name") or "test")
+        detail = str(observation.get("detail") or "").strip()
+        if detail.startswith("blood failure:"):
+            detail = detail[len("blood failure:") :].strip()
+        if refusal:
+            message = f"test `{name}` refused: {refusal}"
+            code = "test_refused"
+        else:
+            reason = stop.lower() if stop else "failed"
+            message = f"test `{name}` {reason}" + (f": {detail}" if detail else "")
+            code = "test_failure"
+        file, line, col = "", 0, 0
+        matches = list(DETAIL_LOCATION.finditer(detail))
+        if matches:
+            match = matches[-1]
+            file = match.group("file")
+            line = int(match.group("line"))
+            col = int(match.group("col") or 0)
+        findings.append(
+            Finding(
+                code=code,
+                level="error",
+                message=message,
+                file=file,
+                line=line,
+                col=col,
+                stage="test",
+            )
+        )
+    return findings
+
+
+def error_result(data: dict) -> list[Finding]:
+    code = re.sub(r"[^A-Za-z0-9_-]+", "_", str(data.get("error") or "error")).strip("_") or "error"
+    message = str(data.get("message") or data.get("error") or "Blood reported an error")
+    return [Finding(code=code, level="error", message=message, stage="error")]
+
+
+def convert(data: object) -> list[Finding]:
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object from Blood")
+    if "choices" in data:
+        return test_results(data)
+    if "findings" in data or "dead" in data or "count" in data:
+        return lint_results(data)
+    if "stage" in data or "packages" in data or "diagnostics" in data:
+        diagnostics = data.get("diagnostics") or []
+        if diagnostics and all(isinstance(item, dict) for item in diagnostics):
+            return lint_results(data)
+        stage = str(data.get("stage") or "")
+        return [parse_check_diagnostic(str(item), stage) for item in diagnostics]
+    if "error" in data:
+        return error_result(data)
+    raise ValueError("unrecognized Blood JSON: no check, lint, test or error fields")
+
+
+def normalize_uri(file: str, root: str | None) -> str:
+    path = file.replace("\\", "/")
+    if root:
+        base = Path(root).resolve()
+        candidate = Path(file)
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        try:
+            path = candidate.resolve().relative_to(base).as_posix()
+        except ValueError:
+            path = candidate.resolve().as_posix()
+    while path.startswith("./"):
+        path = path[2:]
+    if Path(path).is_absolute():
+        return Path(path).as_uri()
+    return path
+
+
+def to_sarif(findings: list[Finding], root: str | None = None) -> dict:
+    rules: dict[str, dict] = {}
+    results = []
+    for finding in findings:
+        if finding.code not in rules:
+            rule = {
+                "id": finding.code,
+                "shortDescription": {"text": finding.code.replace("_", " ")},
+            }
+            if finding.stage:
+                rule["properties"] = {"stage": finding.stage}
+            rules[finding.code] = rule
+        result: dict = {
+            "ruleId": finding.code,
+            "level": finding.level,
+            "message": {"text": finding.message},
+        }
+        if finding.file:
+            physical: dict = {"artifactLocation": {"uri": normalize_uri(finding.file, root)}}
+            if finding.line > 0:
+                region: dict = {"startLine": finding.line}
+                if finding.col > 0:
+                    region["startColumn"] = finding.col
+                physical["region"] = region
+            result["locations"] = [{"physicalLocation": physical}]
+        results.append(result)
+    return {
+        "$schema": SCHEMA,
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "blood",
+                        "informationUri": "https://github.com/anomalyco/blood",
+                        "rules": list(rules.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+
+
+def escape_property(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace(":", "%3A").replace(",", "%2C")
+
+
+def escape_data(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def to_github(findings: list[Finding], root: str | None = None) -> str:
+    commands = {"error": "error", "warning": "warning", "note": "notice"}
+    lines = []
+    for finding in findings:
+        properties = []
+        if finding.file:
+            properties.append(f"file={escape_property(normalize_uri(finding.file, root))}")
+        if finding.line > 0:
+            properties.append(f"line={finding.line}")
+        if finding.col > 0:
+            properties.append(f"col={finding.col}")
+        properties.append(f"title={escape_property(finding.code)}")
+        command = commands.get(finding.level, "warning")
+        lines.append(f"::{command} {','.join(properties)}::{escape_data(finding.message)}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="blood-sarif", description="Convert Blood JSON diagnostics to SARIF 2.1.0 or GitHub annotations.")
+    parser.add_argument("input", nargs="?", help="Blood JSON file (default: stdin)")
+    parser.add_argument("--format", choices=("sarif", "github"), default="sarif")
+    parser.add_argument("--output", "-o", help="write to a file instead of stdout")
+    parser.add_argument("--root", help="base directory for relative artifact URIs")
+    parser.add_argument("--version", action="version", version=f"blood-sarif {VERSION}")
+    args = parser.parse_args(argv)
+
+    try:
+        text = Path(args.input).read_text(encoding="utf-8") if args.input and args.input != "-" else sys.stdin.read()
+    except OSError as exc:
+        print(f"blood-sarif: cannot read '{args.input}': {exc}", file=sys.stderr)
+        return 2
+    if not text.strip():
+        print("blood-sarif: no JSON input (pipe `blood check --format=json` or pass a file)", file=sys.stderr)
+        return 2
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        print(f"blood-sarif: invalid JSON: {exc}", file=sys.stderr)
+        return 2
+    try:
+        findings = convert(data)
+    except ValueError as exc:
+        print(f"blood-sarif: {exc}", file=sys.stderr)
+        return 2
+
+    if args.format == "sarif":
+        output = json.dumps(to_sarif(findings, args.root), indent=2) + "\n"
+    else:
+        output = to_github(findings, args.root)
+        if output:
+            output += "\n"
+
+    try:
+        if args.output:
+            Path(args.output).write_text(output, encoding="utf-8")
+        else:
+            sys.stdout.write(output)
+    except OSError as exc:
+        print(f"blood-sarif: cannot write '{args.output}': {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
