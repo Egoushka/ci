@@ -42,6 +42,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - uses: Egoushka/agent-checks@58364c28f474cdf66ec5dcfad0a714fbb806cbac # main after v0.1.6: venv install, no pipx (absent on the nickel pool)
+      - uses: Egoushka/agent-checks@f99177da7bf1b3ebdbc26acb49227bcbedb0ea20 # main after v1.0.0: a custom Fact or Theory attribute counts as a test
         with:
           base: ${{ inputs.base }}
