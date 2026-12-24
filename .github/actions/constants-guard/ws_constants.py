@@ -3,7 +3,7 @@
 
   get NAME                   print an entry's value (OWNER/PHYSICAL) or its derivation (DERIVE)
   lint                       every entry has class, source, owner, why, wrong_when; OWNER has quote and value; DERIVE has derive and cold
-  inventory [DIR] [--json]   every numeric constant in a tuning position and every STARTING VALUE marker under DIR (default: cwd)
+  inventory [DIR] [--json]   every numeric constant in a tuning position and every starting-value marker under DIR (default: cwd)
   guard [--base REF] [DIR]   fail when the diff against REF (default origin/main) adds a bare number in a threshold/timeout/cap
                              position, or a snapshot number in instruction prose, with no `registry:<name>` or `derive:` on the
                              line or the line above. Exit 1 on a hit.
@@ -19,7 +19,7 @@ NAMES = r"(?:timeout|_ms|_msec|_secs?|_s|_sec|max|min|limit|cap|threshold|interv
 # a name that carries a tuning word, assigned or passed a literal that is not 0/1/-1 (those are structure, not tuning)
 ASSIGN = re.compile(rf"(?i)\b\w*{NAMES}\w*\s*(?:=|:|=>)\s*(-?\d[\d_]*(?:\.\d+)?)\b")
 CALL = re.compile(r"(?i)\b(?:setTimeout|setInterval|sleep|timeout|Duration|FromSeconds|FromMilliseconds)\s*\(\s*(?:[^,()]+,\s*)?(\d[\d_]*(?:\.\d+)?)\b")
-MARK = re.compile(r"STARTING VALUES?")
+MARK = re.compile(r"STARTING[ ]VALUES?")
 SNAP = re.compile(r"(?<![\w./-])(?:~?\d[\d,]*(?:\.\d+)?\s?(?:%|k\b|ms\b|min\b|hours?\b|days?\b|repos?\b|sessions?\b|PRs?\b|files?\b|tokens?\b|MB\b|GB\b|lines?\b|items?\b))")
 REF = re.compile(r"registry:\s*\w+|derive:")
 TRIVIAL = {"0", "1", "-1", "0.0", "1.0"}
@@ -65,7 +65,7 @@ def hits_in(path, line):
                 if m.group(1) not in TRIVIAL:
                     out.append(f"bare number {m.group(1)} in a tuning position")
         if MARK.search(line):
-            out.append("STARTING VALUE marker: reference a registry entry or derive it")
+            out.append("starting-value marker: reference a registry entry or derive it")
     if os.path.basename(path) in PROSE_NAMES or path.startswith(("context/global/", "docs/specs/")) and path.endswith(".md"):
         if SNAP.search(line) or MARK.search(line):
             out.append("snapshot number in prose: use the live command that prints it, or a registry entry")
