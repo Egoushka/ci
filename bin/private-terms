@@ -22,8 +22,13 @@ fi
 
 patterns=$(mktemp)
 trap 'rm -f "$patterns"' EXIT
-grep -vE '^[[:space:]]*(#|$)' "$terms" > "$patterns" || true
-[ -s "$patterns" ] || exit 0
+rc=0
+lines=$(grep -vE '^[[:space:]]*(#|$)' "$terms") || rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "private-terms: could not read .private-terms (exit $rc). Fix it." >&2
+  exit 1
+fi
+printf '%s\n' "$lines" | tr -d '\r' > "$patterns"
 
 rc=0
 if [ "$1" = --cached ]; then

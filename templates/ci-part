@@ -8,8 +8,12 @@ path=
 if [ "${1:-}" = --path ]; then path=1; shift; fi
 name=${1:?usage: ci-part [--path] NAME [ARGS...]}
 shift
+if [ "${#ref}" -ne 40 ] || [ -n "$(printf %s "$ref" | tr -d 0-9a-f)" ]; then
+  echo "ci-part: NOT RUN, bad ref '$ref'" >&2
+  exit 4
+fi
 kit=${XDG_CACHE_HOME:-$HOME/.cache}/ci-kit/$ref
-if [ ! -x "$kit/bin/$name" ] && [ ! -d "$kit" ]; then
+if [ ! -d "$kit" ]; then
   mkdir -p "${kit%/*}"
   tmp=$(mktemp -d "$kit.XXXXXX")
   # In a subshell: a git hook sets GIT_DIR and friends, which would point these commands at the calling repo.
@@ -28,7 +32,7 @@ if [ ! -x "$kit/bin/$name" ] && [ ! -d "$kit" ]; then
   if [ -d "$kit" ]; then rm -rf "$tmp"; else mv "$tmp" "$kit"; fi
 fi
 [ -x "$kit/bin/$name" ] || {
-  echo "ci-part: NOT RUN, ci at $ref has no bin/$name" >&2
+  echo "ci-part: NOT RUN, no bin/$name in $kit" >&2
   exit 4
 }
 if [ -n "$path" ]; then

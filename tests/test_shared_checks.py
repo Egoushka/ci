@@ -74,6 +74,25 @@ class PrivateTerms(Temp):
         (d / ".private-terms").write_text("(\n")
         self.assertEqual(self.check(d).returncode, 1)
 
+    def test_list_forms(self):
+        d = self.repo("r", {"a.txt": "talk to Zebulon\n", ".gitignore": ".private-terms\n"})
+        terms = d / ".private-terms"
+        for text in ("", "# only a comment\n\n", "\r\n"):
+            terms.write_text(text)
+            self.assertEqual(self.check(d).returncode, 1, repr(text))
+        terms.write_text("zebulon\n")
+        terms.chmod(0)
+        if not os.access(terms, os.R_OK):
+            self.assertEqual(self.check(d).returncode, 1)
+
+    def test_list_saved_elsewhere(self):
+        d = self.repo("r", {"a.txt": "talk to Zebulon\n", ".gitignore": ".private-terms\n"})
+        (d / ".private-terms").write_bytes(b"# names\r\nzebulon\r\n")
+        self.assertEqual(self.check(d).returncode, 1)
+        msg = self.tmp / "msg"
+        msg.write_text("fix: ask zebulon\n")
+        self.assertEqual(self.check(d, msg).returncode, 1)
+
     def test_own_sign_off_and_the_verbose_diff_are_not_the_message(self):
         d = self.repo("r", {"a.txt": "x\n"})
         (d / ".private-terms").write_text("zebulon\nprivate\n")
@@ -129,6 +148,19 @@ class CiPart(Temp):
         out = run(self.stub, "price-guard", bad, cwd=bad, GIT_DIR=str(bad / ".git"), GIT_INDEX_FILE=str(bad / ".git/index"), **self.env)
         self.assertEqual(out.returncode, 1, out.stderr)
         self.assertEqual(run("git", "count-objects", cwd=bad).stdout, before)
+
+    def test_path_prints_the_script(self):
+        out = run(self.stub, "--path", "price-guard", **self.env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(Path(out.stdout.strip()).is_file())
+
+    def test_pin_forms(self):
+        template = (ROOT / "templates/ci-part").read_text()
+        for ref in ("main", "v1.3.0", "abc1234", "CI_PART_REF"):
+            self.stub.write_text(template.replace("ref=CI_PART_REF", f"ref={ref}"))
+            out = run(self.stub, "price-guard", ".", **self.env)
+            self.assertEqual(out.returncode, 4, ref)
+            self.assertIn("NOT RUN", out.stderr)
 
     def test_unreachable_or_missing_part_is_not_run_never_a_pass(self):
         gone = run(self.stub, "price-guard", ".", **{**self.env, "CI_KIT_URL": "file:///nowhere"})
