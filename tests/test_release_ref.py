@@ -1,11 +1,12 @@
-"""A release builds the commit its tag names, not a branch of the same name."""
+"""The tag check comes before anything a release builds or publishes, and everything after it takes its commit."""
 import os, re, stat, subprocess, tempfile, unittest
 from pathlib import Path
 
 from test_ci import ROOT
 from test_release import RELEASE_KINDS
 
-BUILDS_FIRST = ["release-binary-rust", "release-binary-go", "release-binary-dotnet", "release-python"]
+# A step that leaves something behind which a rerun cannot take back or replace.
+PUBLISHES = ["actions/attest@", "dotnet nuget push", "pypa/gh-action-pypi-publish@", "actions/release-publish"]
 
 
 def script_in(path, step_id):
@@ -22,19 +23,35 @@ def script_in(path, step_id):
     return "\n".join(body)
 
 
+def jobs_of(kind):
+    """{job name: its lines} of a workflow, in file order."""
+    body = (ROOT / f".github/workflows/{kind}.yml").read_text().split("\njobs:\n", 1)[1]
+    jobs, name = {}, None
+    for line in body.split("\n"):
+        m = re.match(r"  ([A-Za-z0-9_-]+):\s*$", line)
+        if m:
+            name = m.group(1)
+            jobs[name] = ""
+        elif name:
+            jobs[name] += line + "\n"
+    return jobs
+
+
 class Stub(unittest.TestCase):
-    """A stand-in `gh` that knows one tag, v1.2.3, and records every call."""
+    """A stand-in `gh` that knows the branches and at most one tag, v1.2.3, and records every call."""
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.log = self.dir / "calls"
         self.log.touch()
 
-    def run_step(self, script, tag_at, cwd=None, **env):
+    def run_step(self, script, tag_at, cwd=None, branches=(), **env):
         answer = f'echo {tag_at}' if tag_at else 'echo "HTTP 422" >&2; exit 1'
+        listed = "".join(f"echo refs/heads/{b}; " for b in branches) or ":"
         gh = self.dir / "gh"
         gh.write_text('#!/bin/sh\n'
                       f'echo "$*" >> "{self.log}"\n'
                       'case "$*" in\n'
+                      f'  "api repos/o/r/git/matching-refs/heads/v1.2.3 --jq .[].ref") {listed} ;;\n'
                       f'  "api repos/o/r/commits/refs/tags/v1.2.3 --jq .sha") {answer} ;;\n'
                       '  "release view v1.2.3") exit 1 ;;\n'
                       'esac\n')
@@ -49,28 +66,60 @@ class Stub(unittest.TestCase):
 
 
 class Source(Stub):
-    def pick(self, kind, tag, dry="false", tag_at="aaaa"):
-        r = self.run_step(script_in(f".github/workflows/{kind}.yml", "source"), tag_at,
-                          TAG=tag, DRY_RUN=dry, GITHUB_SHA="pushed")
+    def pick(self, kind, tag, dry="false", tag_at="aaaa", branches=(), ref_name="main", sha="head"):
         out = self.dir / "out"
+        out.unlink(missing_ok=True)
+        r = self.run_step(script_in(f".github/workflows/{kind}.yml", "source"), tag_at, branches=branches,
+                          TAG=tag, DRY_RUN=dry, GITHUB_SHA=sha, GITHUB_REF_NAME=ref_name)
         return r.returncode, out.read_text().strip() if out.exists() else ""
 
-    def test_a_named_tag_is_read_as_a_tag(self):
-        for k in BUILDS_FIRST:
-            (self.dir / "out").unlink(missing_ok=True)
-            self.assertEqual(self.pick(k, "v1.2.3"), (0, "sha=aaaa"), k)
-        self.assertIn("commits/refs/tags/v1.2.3", self.calls())
+    def refused(self, **kw):
+        for k in RELEASE_KINDS:
+            code, out = self.pick(k, **kw)
+            self.assertNotEqual(code, 0, k)
+            self.assertEqual(out, "", k)
 
-    def test_a_pushed_tag_and_a_dry_run_build_the_commit_of_the_run(self):
-        for tag, dry in (("", "false"), ("v1.2.3", "true")):
-            (self.dir / "out").unlink(missing_ok=True)
-            self.assertEqual(self.pick("release-binary-rust", tag, dry), (0, "sha=pushed"))
+    def test_a_named_or_pushed_tag_gives_its_commit(self):
+        for k in RELEASE_KINDS:
+            self.assertEqual(self.pick(k, "v1.2.3"), (0, "sha=aaaa"), k)
+            self.assertEqual(self.pick(k, "", ref_name="v1.2.3", sha="aaaa"), (0, "sha=aaaa"), k)
+
+    def test_a_missing_tag_stops(self):
+        self.refused(tag="v1.2.3", tag_at="")
+
+    def test_a_branch_named_like_the_tag_stops(self):
+        self.refused(tag="v1.2.3", branches=["v1.2.3"])
+        self.refused(tag="", ref_name="v1.2.3", sha="aaaa", branches=["v1.2.3"])
+
+    def test_a_branch_that_only_starts_like_the_tag_does_not_stop(self):
+        self.assertEqual(self.pick("release-nuget", "v1.2.3", branches=["v1.2.3-notes"]), (0, "sha=aaaa"))
+
+    def test_a_pushed_tag_that_moved_since_the_run_started_stops(self):
+        self.refused(tag="", ref_name="v1.2.3", sha="bbbb", tag_at="aaaa")
+
+    def test_a_run_on_something_that_is_no_version_tag_stops(self):
+        self.refused(tag="", ref_name="main")
+
+    def test_a_dry_run_takes_the_commit_of_the_run(self):
+        for k in RELEASE_KINDS:
+            self.assertEqual(self.pick(k, "v1.2.3", dry="true"), (0, "sha=head"), k)
         self.assertEqual(self.calls(), "")
 
-    def test_a_tag_that_does_not_exist_stops_the_run(self):
-        code, out = self.pick("release-binary-rust", "v1.2.3", tag_at="")
-        self.assertNotEqual(code, 0)
-        self.assertEqual(out, "")
+
+def checks_again():
+    """The step that reads the tag again, from every job that has it."""
+    return [(k, name, script) for k in RELEASE_KINDS for name, text in jobs_of(k).items() if "- id: still" in text
+            for script in [script_in(f".github/workflows/{k}.yml", "still")]]
+
+
+class Again(Stub):
+    def test_every_copy_is_the_same_and_stops_on_a_moved_or_missing_tag(self):
+        found = checks_again()
+        self.assertEqual(len({s for _, _, s in found}), 1)
+        script = found[0][2]
+        for tag_at, ok in (("aaaa", True), ("bbbb", False), ("", False)):
+            r = self.run_step(script, tag_at, TAG="v1.2.3", SHA="aaaa")
+            self.assertEqual(r.returncode == 0, ok, (tag_at, r.stderr))
 
 
 class Publish(Stub):
@@ -101,22 +150,34 @@ class Publish(Stub):
 
 
 class Workflows(unittest.TestCase):
-    def test_no_release_checks_a_tag_out_by_its_bare_name(self):
+    def test_the_tag_check_is_the_first_job_and_every_other_job_needs_it(self):
+        for k in RELEASE_KINDS:
+            jobs = jobs_of(k)
+            self.assertEqual(list(jobs)[0], "source", k)
+            self.assertNotIn("needs:", jobs.pop("source"), k)
+            for name, text in jobs.items():
+                needs = re.search(r"^    needs: (.+)$", text, flags=re.M)
+                self.assertTrue(needs and re.search(r"\bsource\b", needs.group(1)), (k, name))
+                # A status function would let a job run after the tag check failed.
+                self.assertNotRegex(text, r"(always|failure|cancelled)\(\)", (k, name))
+
+    def test_every_checkout_takes_the_commit_of_the_tag_check(self):
         for k in RELEASE_KINDS:
             text = (ROOT / f".github/workflows/{k}.yml").read_text()
             refs = [r for r in re.findall(r"^\s+ref: (.+)$", text, flags=re.M) if "inputs.ci-ref" not in r]
             self.assertTrue(refs, k)
-            for r in refs:
-                if k in BUILDS_FIRST:
-                    self.assertEqual(r, "${{ needs.source.outputs.sha }}", k)
-                else:
-                    self.assertIn("format('refs/tags/{0}', inputs.tag)", r, k)
+            self.assertEqual(set(refs), {"${{ needs.source.outputs.sha }}"}, k)
+            ours = [s for s in re.split(r"^      - ", text, flags=re.M) if "uses: actions/checkout@" in s]
+            for step in ours:
+                self.assertRegex(step, r"\n          ref: ", k)
 
-    def test_every_job_that_checks_out_waits_for_the_commit(self):
-        for k in BUILDS_FIRST:
-            text = (ROOT / f".github/workflows/{k}.yml").read_text()
-            self.assertIn("\n  build:\n    needs: source\n", text, k)
-            self.assertIn("needs: [source, build]", text, k)
+    def test_the_tag_is_read_again_before_anything_is_published(self):
+        for k in RELEASE_KINDS:
+            for name, text in jobs_of(k).items():
+                at = [text.index(p) for p in PUBLISHES if p in text]
+                if at:
+                    self.assertIn("- id: still", text, (k, name))
+                    self.assertLess(text.index("- id: still"), min(at), (k, name))
 
 
 if __name__ == "__main__":
