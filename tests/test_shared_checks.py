@@ -74,6 +74,30 @@ class PrivateTerms(Temp):
         (d / ".private-terms").write_text("(\n")
         self.assertEqual(self.check(d).returncode, 1)
 
+    def test_own_sign_off_and_the_verbose_diff_are_not_the_message(self):
+        d = self.repo("r", {"a.txt": "x\n"})
+        (d / ".private-terms").write_text("zebulon\nprivate\n")
+        msg = self.tmp / "msg"
+        msg.write_text("fix: x\n\nSigned-off-by: t <t@t>\n# ------------------------ >8 ------------------------\n-zebulon\n")
+        run("git", "config", "user.name", "t", cwd=d)
+        (d / ".private-terms").write_text("zebulon\nt@t\n")
+        out = self.check(d, msg)
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_a_linked_worktree_uses_the_main_list_and_its_own_wins(self):
+        d = self.repo("r", {"a.txt": "x\n", ".gitignore": ".private-terms\n"})
+        (d / ".private-terms").write_text("zebulon\n")
+        run("git", "commit", "-qm", "init", cwd=d)
+        linked = self.tmp / "linked"
+        run("git", "worktree", "add", "-q", "--detach", linked, cwd=d)
+        (linked / "b.txt").write_text("zebulon\n")
+        run("git", "add", "b.txt", cwd=linked)
+        out = self.check(linked)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("b.txt:1:", out.stderr)
+        (linked / ".private-terms").write_text("someone-else\n")
+        self.assertEqual(self.check(linked).returncode, 0)
+
 
 class CiPart(Temp):
     """The stub a repo copies, run against a local stand-in for this repo."""
