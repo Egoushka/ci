@@ -76,7 +76,8 @@ runs:
         } >> "$GITHUB_STEP_SUMMARY"
         if [ "$DRY_RUN" = true ]; then cat "$notes_dir/notes.md"; exit 0; fi
 
-        # The tag, read as a tag, must be on the commit that was built, before anything is created or uploaded.
+        # The tag, read as a tag, must be on the commit that was built before this step touches the GitHub release.
+        # It covers this step only: package registry and attestation steps run earlier.
         built=$(git rev-parse HEAD)
         tagged=$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)
         [ "$tagged" = "$built" ] || { echo "::error::tag $TAG is at $tagged, not at the built commit $built"; exit 1; }
