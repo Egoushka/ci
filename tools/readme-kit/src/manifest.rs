@@ -1,4 +1,4 @@
-// The per-repo manifest, `.github/readme.toml`. Everything the generator draws comes from here, so the banner, the
+// The per-repo manifest, `.github/readme/readme.toml`. Everything the generator draws comes from here, so the banner, the
 // promise line and the demo cannot drift from each other.
 use std::path::Path;
 use toml::{Table, Value};
