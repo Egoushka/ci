@@ -6,7 +6,7 @@ What a caller can rely on. Every workflow is `on: workflow_call`. A reusable wor
 
 | Name | Where | Meaning |
 |---|---|---|
-| `runs-on` | input, all | JSON for `runs-on`, for example `["self-hosted","nickel"]`. Empty: variable `CI_RUNS_ON`, else `["ubuntu-latest"]`. |
+| `runs-on` | input, all | JSON for `runs-on`, for example `["self-hosted","linux"]`. Empty: variable `CI_RUNS_ON`, else `["ubuntu-latest"]`. |
 | `timeout-minutes` | input, all | `0` (default) takes variable `CI_TIMEOUT_MINUTES`, else 360, GitHub's ceiling for a job. No timeout of ours. |
 | `CI_RUNS_ON`, `CI_TIMEOUT_MINUTES` | repo variables | Read from the calling repo. |
 
@@ -36,7 +36,7 @@ Pull requests only. Inputs: `base` (`auto`: the merge commit's first parent), `s
 
 ## image
 
-Builds and pushes a container image on the runner pool; see the header of `.github/workflows/image.yml` for its inputs. Callers are pinned by sha.
+Builds and pushes a container image through your own BuildKit: the calling repo sets the variables `CI_BUILDKIT_ADDR` and `CI_IMAGE_RUNS_ON`. See the header of `.github/workflows/image.yml` for its inputs. Callers are pinned by sha.
 
 ## Release workflows and outsider
 

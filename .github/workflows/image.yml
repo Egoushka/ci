@@ -1,8 +1,8 @@
-# Reusable image release for private repos: builds a Dockerfile on nickel and pushes it to ghcr.io (Home Forge, 2026-11-25).
-# The pool job has no docker and is one uid under gVisor, so the build runs on the rootless BuildKit at 10.221.0.4
-# (Egoushka/homelab stacks/ci-buildkit, docs/decisions/2026-11-25-ci-image-builder.md); this job is only the client.
-# runs-on is the `runs-on` input, else the repo variable CI_RUNS_ON (the nickel pool), else the pool: never a hosted runner,
-# because the BuildKit address is reachable from nickel only (the default is the pool for that reason, not a preference).
+# Reusable image release for private repos: builds a Dockerfile on your own BuildKit and pushes it to ghcr.io.
+# The job needs no docker, only a network path to the BuildKit; this job is just the client.
+# The calling repo names both in its repo variables:
+#   CI_BUILDKIT_ADDR  the BuildKit address, tcp://<host>:<port> (required)
+#   CI_IMAGE_RUNS_ON  JSON runner labels of a runner that reaches it (else CI_RUNS_ON, else ["self-hosted"])
 #
 #   jobs:
 #     release:
@@ -38,7 +38,7 @@ on:
         type: boolean
         default: true
       runs-on:
-        description: 'JSON for runs-on. Empty: the CI_RUNS_ON variable, else ["self-hosted","nickel"].'
+        description: 'JSON for runs-on. Empty: the CI_IMAGE_RUNS_ON variable, else CI_RUNS_ON, else ["self-hosted"].'
         type: string
         default: ""
       timeout-minutes:
@@ -54,7 +54,7 @@ permissions:
   contents: read
 jobs:
   image:
-    runs-on: ${{ fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '["self-hosted","nickel"]') }}
+    runs-on: ${{ fromJSON(inputs.runs-on || vars.CI_IMAGE_RUNS_ON || vars.CI_RUNS_ON || '["self-hosted"]') }}
     timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
     concurrency:
       group: reusable-image-${{ github.workflow }}-${{ github.ref }}
@@ -66,13 +66,19 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
       reference: ${{ steps.build.outputs.reference }}
     env:
-      BUILDKIT_ADDR: tcp://10.221.0.4:1234
+      BUILDKIT_ADDR: ${{ vars.CI_BUILDKIT_ADDR }}
       BUILDKIT_VERSION: v0.35.1
       BUILDKIT_SHA256: b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the BuildKit address
+        run: |
+          if [ -z "$BUILDKIT_ADDR" ]; then
+            echo "::error::set the repo variable CI_BUILDKIT_ADDR (tcp://<host>:<port> of your BuildKit)"
+            exit 1
+          fi
       - name: Name the image
         env:
           IMAGE_IN: ${{ inputs.image }}
@@ -98,7 +104,7 @@ jobs:
           echo "$BUILDKIT_SHA256  $dir/bk.tgz" | sha256sum -c -
           tar -xzf "$dir/bk.tgz" -C "$dir" bin/buildctl
           echo "$dir/bin" >> "$GITHUB_PATH"
-      - name: Build on nickel and push
+      - name: Build and push
         id: build
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -2,7 +2,7 @@
 # `ci-adopt` / `ws repos apply`; do not copy this file, call it and pin the ref (README: "Pin a caller").
 # Gate: an owner PR is gated by the `fast-tier` status `ws ship` posts, so the job runs on fork and bot PRs, on
 # workflow_dispatch (the merge train), on push and on the nightly run; `run-on-owner-prs: true` runs it on every PR.
-# Runner: `runs-on` input, else the repo variable CI_RUNS_ON (the nickel pool), else GitHub-hosted. On the pool the package
+# Runner: `runs-on` input, else the repo variable CI_RUNS_ON (your runner pool), else GitHub-hosted. On the pool the package
 # managers already point at the ci-cache (runner entrypoint); elsewhere `cache` turns on the setup action's cache.
 name: python
 on:
@@ -13,7 +13,7 @@ on:
         type: string
         default: "."
       runs-on:
-        description: 'JSON for runs-on, e.g. ["self-hosted","nickel"]. Empty: the CI_RUNS_ON variable, else ["ubuntu-latest"].'
+        description: 'JSON for runs-on, e.g. ["self-hosted","linux"]. Empty: the CI_RUNS_ON variable, else ["ubuntu-latest"].'
         type: string
         default: ""
       timeout-minutes:
