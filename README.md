@@ -11,7 +11,7 @@
 
 Reusable GitHub Actions workflows for CI, releases and the README check, called by every repo of mine from one pinned tag.
 
-**Status: v1.2.0 is the current release.** The moving tag `v1` points at it and moves on every `v1.x.y` release; a
+**Status: released.** The moving tag `v1` points at the newest release and moves on every `v1.x.y` release; a
 breaking change would be a new major ([versions](docs/contract.md#versions)).
 
 CI logic copied into many repos drifts, and a fix has to be made in each copy. Here each piece lives once and a repo
@@ -62,7 +62,7 @@ Every input and output, the permissions a caller must grant and the variables a 
 ```text
 cargo build --release --manifest-path tools/readme-kit/Cargo.toml   # in a checkout of this repo
 cd ../your-repo
-readme-kit record      # runs the [[demo.step]] commands of .github/readme.toml, then draws banner and demo
+readme-kit record      # runs the [[demo.step]] commands of .github/readme/readme.toml, then draws banner and demo
 readme-kit check       # exits 1 and says what to change
 ```
 
