@@ -16,13 +16,14 @@ kit=${XDG_CACHE_HOME:-$HOME/.cache}/ci-kit/$ref
 if [ ! -d "$kit" ]; then
   mkdir -p "${kit%/*}"
   tmp=$(mktemp -d "$kit.XXXXXX")
-  # In a subshell: a git hook sets GIT_DIR and friends, which would point these commands at the calling repo.
+  # In a subshell: a git hook sets GIT_DIR and friends, which would point these commands at the calling repo. The
+  # GIT_CONFIG_* pairs stay: a machine may carry its proxy and CA file there.
   (
     # shellcheck disable=SC2046 # one variable name per word
-    unset $(git rev-parse --local-env-vars)
+    unset $(git rev-parse --local-env-vars | grep -vxE 'GIT_CONFIG_(COUNT|PARAMETERS)')
     git -C "$tmp" init -q &&
       git -C "$tmp" fetch -q --depth 1 "${CI_KIT_URL:-https://github.com/Egoushka/ci}" "$ref" &&
-      git -C "$tmp" checkout -q FETCH_HEAD
+      git -C "$tmp" -c core.hooksPath=/dev/null checkout -q FETCH_HEAD
   ) || {
     rm -rf "$tmp"
     echo "ci-part: NOT RUN, cannot fetch ci at $ref" >&2
