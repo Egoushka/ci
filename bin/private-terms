@@ -23,7 +23,8 @@ fi
 patterns=$(mktemp)
 trap 'rm -f "$patterns"' EXIT
 rc=0
-lines=$(grep -vE '^[[:space:]]*(#|$)' "$terms") || rc=$?
+bom=$(printf '\357\273\277')
+lines=$(sed "1s/^$bom//" "$terms" | grep -vE '^[[:space:]]*(#|$)') || rc=$?
 if [ "$rc" -ne 0 ]; then
   echo "private-terms: could not read .private-terms (exit $rc). Fix it." >&2
   exit 1
