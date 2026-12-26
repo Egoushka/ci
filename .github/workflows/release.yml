@@ -8,6 +8,11 @@ on:
         description: "Semver tag to create, for example v1.0.0."
         required: true
         type: string
+      notes:
+        description: "Release notes. Empty: GitHub writes them from the merged pull request titles."
+        required: false
+        type: string
+        default: ""
 permissions:
   contents: write
   actions: read
@@ -20,6 +25,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +42,8 @@ jobs:
         run: |
           set -eu
           [[ $VERSION =~ ^(v[0-9]+)\. ]]; major=${BASH_REMATCH[1]}
-          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
+          if [ -n "$NOTES" ]; then notes=(--notes "$NOTES"); else notes=(--generate-notes); fi
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" "${notes[@]}" --latest
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$major" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$major" -f sha="$GITHUB_SHA" -F force=true
           else
