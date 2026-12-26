@@ -87,11 +87,12 @@ class PrivateTerms(Temp):
 
     def test_list_saved_elsewhere(self):
         d = self.repo("r", {"a.txt": "talk to Zebulon\n", ".gitignore": ".private-terms\n"})
-        (d / ".private-terms").write_bytes(b"# names\r\nzebulon\r\n")
-        self.assertEqual(self.check(d).returncode, 1)
         msg = self.tmp / "msg"
         msg.write_text("fix: ask zebulon\n")
-        self.assertEqual(self.check(d, msg).returncode, 1)
+        for data in (b"# names\r\nzebulon\r\n", b"\xef\xbb\xbfzebulon\n"):
+            (d / ".private-terms").write_bytes(data)
+            self.assertEqual(self.check(d).returncode, 1, data)
+            self.assertEqual(self.check(d, msg).returncode, 1, data)
 
     def test_own_sign_off_and_the_verbose_diff_are_not_the_message(self):
         d = self.repo("r", {"a.txt": "x\n"})
@@ -156,7 +157,8 @@ class CiPart(Temp):
 
     def test_pin_forms(self):
         template = (ROOT / "templates/ci-part").read_text()
-        for ref in ("main", "v1.3.0", "abc1234", "CI_PART_REF"):
+        run("git", "branch", "pin", cwd=self.source)
+        for ref in ("pin", "v1.3.0", "abc1234", "CI_PART_REF"):
             self.stub.write_text(template.replace("ref=CI_PART_REF", f"ref={ref}"))
             out = run(self.stub, "price-guard", ".", **self.env)
             self.assertEqual(out.returncode, 4, ref)
