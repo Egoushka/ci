@@ -32,9 +32,9 @@ README says what it is; this file is what to know before changing it.
 
 ## Landing
 
-A change that touches no workflow lands directly through the landing service (`ws ship`, `land = true` in workspace `repos.toml`; D-274): no PR, no rebase turn, GitHub is the mirror. Measured 2026-12-13 over the last 23 commits: 17 touched `.github/workflows/`, so about three in four changes stay PRs; the landable ones are tests, `bin/`, docs, fixtures and `stacks/` edits that leave the generated workflows alone.
+Every change is a pull request: the GitHub ruleset on `main` requires one, so the repo has no `land = true` row in workspace `repos.toml`. `ws ship` opens the PR and merges it when its checks pass (`merge_policy = "green"`).
 
-- The check is `python3 -m unittest discover -s tests` (47 tests, about 40 s on a loaded box; no cache to warm). `actionlint` is not on the box: the `lint` job of `self-test` runs it on `main`.
-- Anything under `.github/workflows/` stays a PR (a second reader), so editing `stacks/*.toml` together with the five generated stack workflows is one PR.
-- After a landing the push fires `self-test` (every push, green after the first landing, 2026-12-13), `readme` and `readme-check` (README and `.github/readme/` only), the net: a red newest `self-test` on `main` closes the breaker. `image` is callable only; nothing releases by itself. A landed change reaches callers only through the moving tag: run `release` after.
-- The repo row has no `merge_policy`, so a workflow PR is not merged by `ws ship`; that is the existing default (manual), not set here.
+- The check is `python3 -m unittest discover -s tests`. `actionlint` is not on the box: the `lint` job of `self-test` runs it on `main`.
+- Editing `stacks/*.toml` together with the generated stack workflows is one PR.
+- After a merge the push fires `self-test` (every push), `readme` and `readme-check` (README and `.github/readme/` only). `image` is callable only; nothing releases by itself. A merged change reaches callers only through the moving tag: run `release` after.
+
