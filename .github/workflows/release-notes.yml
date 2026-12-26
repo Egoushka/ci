@@ -54,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || format('refs/tags/{0}', inputs.tag) }}
       - name: Fetch the release tooling (Egoushka/ci)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

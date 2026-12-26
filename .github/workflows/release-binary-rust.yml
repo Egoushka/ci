@@ -52,7 +52,30 @@ on:
 permissions:
   contents: read
 jobs:
+  # A named tag is read as refs/tags/, because a bare name means a branch of that name first. Every job then builds
+  # that one commit.
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          sha=$GITHUB_SHA
+          if [ "$DRY_RUN" != true ] && [ -n "$TAG" ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
   build:
+    needs: source
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
     strategy:
@@ -75,7 +98,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+          ref: ${{ needs.source.outputs.sha }}
       - name: Build (cargo build --release --locked)
         run: |
           set -euo pipefail
@@ -102,7 +125,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
   publish:
-    needs: build
+    needs: [source, build]
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.CI_TIMEOUT_MINUTES || '360') }}
     concurrency:
@@ -124,7 +147,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ${{ (inputs.dry-run || inputs.tag == '') && github.sha || inputs.tag }}
+          ref: ${{ needs.source.outputs.sha }}
       - name: Fetch the release tooling (Egoushka/ci)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
