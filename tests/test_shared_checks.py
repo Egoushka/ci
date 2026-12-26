@@ -143,6 +143,18 @@ class CiPart(Temp):
         cached = run(self.stub, "price-guard", bad, **{**self.env, "CI_KIT_URL": "file:///nowhere"})
         self.assertEqual(cached.returncode, 1, cached.stderr)
 
+    def test_git_settings_from_the_environment_reach_the_fetch(self):
+        bad = self.repo("bad", {"prices.py": ROW})
+        env = {
+            **self.env,
+            "CI_KIT_URL": "kit:source",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.file://{self.source}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "kit:source",
+        }
+        out = run(self.stub, "price-guard", bad, **env)
+        self.assertEqual(out.returncode, 1, out.stderr)
+
     def test_in_a_git_hook_the_callers_repo_is_left_alone(self):
         bad = self.repo("bad", {"prices.py": ROW})
         before = run("git", "count-objects", cwd=bad).stdout
