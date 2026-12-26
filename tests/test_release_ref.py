@@ -81,21 +81,22 @@ class Source(Stub):
 
     def test_a_named_or_pushed_tag_gives_its_commit(self):
         for k in RELEASE_KINDS:
-            self.assertEqual(self.pick(k, "v1.2.3"), (0, "sha=aaaa"), k)
+            self.assertEqual(self.pick(k, "v1.2.3", ref_name="v1.2.3", sha="aaaa"), (0, "sha=aaaa"), k)
             self.assertEqual(self.pick(k, "", ref_name="v1.2.3", sha="aaaa"), (0, "sha=aaaa"), k)
 
     def test_a_missing_tag_stops(self):
-        self.refused(tag="v1.2.3", tag_at="")
+        self.refused(tag="v1.2.3", sha="aaaa", tag_at="")
 
     def test_a_branch_named_like_the_tag_stops(self):
-        self.refused(tag="v1.2.3", branches=["v1.2.3"])
+        self.refused(tag="v1.2.3", sha="aaaa", branches=["v1.2.3"])
         self.refused(tag="", ref_name="v1.2.3", sha="aaaa", branches=["v1.2.3"])
 
     def test_a_branch_that_only_starts_like_the_tag_does_not_stop(self):
-        self.assertEqual(self.pick("release-nuget", "v1.2.3", branches=["v1.2.3-notes"]), (0, "sha=aaaa"))
+        self.assertEqual(self.pick("release-nuget", "v1.2.3", sha="aaaa", branches=["v1.2.3-notes"]), (0, "sha=aaaa"))
 
-    def test_a_pushed_tag_that_moved_since_the_run_started_stops(self):
-        self.refused(tag="", ref_name="v1.2.3", sha="bbbb", tag_at="aaaa")
+    def test_a_run_that_is_not_on_the_commit_of_the_tag_stops(self):
+        self.refused(tag="", ref_name="v1.2.3", sha="bbbb")
+        self.refused(tag="v1.2.3", ref_name="main", sha="bbbb")
 
     def test_a_run_on_something_that_is_no_version_tag_stops(self):
         self.refused(tag="", ref_name="main")

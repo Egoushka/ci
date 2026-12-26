@@ -68,8 +68,8 @@ jobs:
               echo "::error::a branch is named $tag, like the tag; delete or rename the branch"; exit 1
             fi
             sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
-            if [ -z "$TAG" ] && [ "$sha" != "$GITHUB_SHA" ]; then
-              echo "::error::tag $tag moved after this run started"; exit 1
+            if [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "::error::this run is on $GITHUB_SHA and tag $tag is on $sha; start it on the tag (--ref $tag)"; exit 1
             fi
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
