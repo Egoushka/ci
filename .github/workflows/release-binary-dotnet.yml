@@ -94,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/dist"; mkdir -p "$out"
-          for f in LICENSE LICENSE.md LICENSE-MIT README.md; do if [ -f "$f" ]; then cp "$f" "$STAGE/"; fi; done
+          for f in LICENSE LICENSE.md LICENSE-MIT THIRD-PARTY-NOTICES.md README.md; do if [ -f "$f" ]; then cp "$f" "$STAGE/"; fi; done
           name="$BINARY-$TAG-$TARGET.tar.gz"
           (cd "$STAGE" && tar -czf "$out/$name" -- *)
           cd "$out"
