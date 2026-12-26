@@ -1,4 +1,4 @@
-# Cut a release: tag vX.Y.Z (immutable by the tag ruleset), a GitHub release with generated notes, and the moving major tag vX
+# Cut a release: tag vX.Y.Z (immutable by the tag ruleset), a GitHub release (given or generated notes), and the moving major tag vX
 # that callers pin. Run it from main after self-test is green on the commit.
 name: release
 on:
