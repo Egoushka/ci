@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           stage=$(mktemp -d); out="$GITHUB_WORKSPACE/dist"; mkdir -p "$out"
           cp "$TARGET_DIR/release/$BINARY" "$stage/"
-          for f in LICENSE LICENSE.md LICENSE-MIT README.md; do if [ -f "$f" ]; then cp "$f" "$stage/"; fi; done
+          for f in LICENSE LICENSE.md LICENSE-MIT THIRD-PARTY-NOTICES.md README.md; do if [ -f "$f" ]; then cp "$f" "$stage/"; fi; done
           name="$BINARY-$TAG-$TARGET.tar.gz"
           (cd "$stage" && tar -czf "$out/$name" -- *)
           cd "$out"
