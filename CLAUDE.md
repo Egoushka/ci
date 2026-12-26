@@ -10,6 +10,7 @@ README says what it is; this file is what to know before changing it.
 - `dependabot-automerge`, `agent-checks`, `image`: other callable workflows. `self-test.yml` calls each of them; `release.yml` cuts a version of this repo (the floating `v1` moves with it). Consumer releases and their tags belong to `ws release` (workspace tool), not to a release-please workflow here. `release-*.yml` and `outsider.yml` are the release reusables (`bin/release-tool`, `templates/install.sh.in`, `.github/actions/release-publish`); the caller of a release workflow grants `contents`, `packages`, `id-token`, `attestations` write.
 - `bin/ci-adopt`: rewrites a repo's workflows per the repo contract. Dry run unless `--write`. Not run across repos from here; the rollout does that.
 - `.github/actions/constants-guard`: verbatim copy of the workspace `bin/ws-constants.py`.
+- Shared checks, one copy each: `bin/price-guard` (one model price table), `bin/private-terms` (the `.private-terms` denylist), `bin/lockcheck` (unpinned installs). A repo copies `templates/ci-part` to `scripts/ci-part`, sets `ref` to a commit of this repo and calls `scripts/ci-part NAME`, locally and in CI. A change reaches a caller when its `ref` moves. Exit 4 means NOT RUN.
 
 ## Rules
 

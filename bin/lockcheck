@@ -1,0 +1,415 @@
+#!/usr/bin/env -S python3 -I
+"""lockcheck [--dir D] [--scripts GLOB ...] — fail on any unpinned install a CI run can pull.
+
+Scans .github/workflows/*.yml and every script they call (a path in a workflow, followed through the scripts it names in turn;
+a workflow that runs `ws test` also takes bin/, whose tests run the tools). One line per finding, `file:line what`; exit 1 when
+there is one. Stdlib only. A shared check: repos run it through templates/ci-part.
+
+Unpinned: `pip install X` / `uv pip install X` / `uv run --with X` / `uvx X` without `==`; `npm install X` / `npm i -g X` without
+`@version`; `npx X` without a version unless package.json lists X (the lockfile pins it); `go install X@latest`; `curl | sh`
+without a version in the URL or arguments; `uses: owner/repo@main` (a branch); a PEP 723 `# /// script` dependency without
+`==`, `~=`, `<`, `<=`, `===` or `@ url`. Fine: `npm ci`, `uv sync --frozen`, `pip install -r F` when every line of F is `==`
+pinned or carries `--hash`, `pip install .` and wheels or paths.
+"""
+import argparse, glob, json, os, re, shlex, sys
+
+SCRIPT_EXT = (".sh", ".bash", ".py", ".mjs", ".js", ".cjs", ".ts")
+PATH_RE = re.compile(r"[\w./@-]+\.(?:sh|bash|py|mjs|cjs|js|ts)\b")
+BRANCHES = {"main", "master", "HEAD", "develop", "dev", "trunk", "latest", "stable"}
+VERSION_RE = re.compile(r"\d+\.\d+|\b[0-9a-f]{40}\b")
+UPPER = re.compile(r"==|~=|<|===|@")
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def logical_lines(text):
+    """(first line number, text) with `\\` continuations joined."""
+    out, buf, start = [], "", 0
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not buf:
+            start = n
+        if raw.rstrip().endswith("\\"):
+            buf += raw.rstrip()[:-1] + " "
+            continue
+        out.append((start, buf + raw))
+        buf = ""
+    if buf:
+        out.append((start, buf))
+    return out
+
+
+def split_commands(line):
+    """Cut one shell line at ; && || | ( ) and `|`-less pieces; a pipe stays in `piped` for curl | sh."""
+    return [c.strip() for c in re.split(r"&&|\|\||;|\(|\)|`|\$\(", line) if c.strip()]
+
+
+def tokens(cmd):
+    try:
+        return shlex.split(cmd, comments=False)
+    except ValueError:
+        return cmd.split()
+
+
+def pinned_requirements(path):
+    """True when every requirement line of the file is `==` pinned or carries a hash."""
+    try:
+        lines = logical_lines(read(path))
+    except OSError:
+        return False
+    for _, t in lines:
+        t = t.split(" #")[0].strip()
+        if not t or t.startswith("#") or t.startswith("--hash") or "--hash=" in t:
+            continue
+        if t.startswith("-"):
+            if t.startswith(("-r ", "-c ", "--requirement", "--constraint")):
+                continue
+            continue
+        if "==" not in t and "@" not in t:
+            return False
+    return True
+
+
+def is_local(a):
+    return a in (".", "..") or a.startswith(("./", "../", "/", "~")) or a.endswith((".whl", ".tar.gz", ".zip")) or "://" in a
+
+
+def py_requirement_bad(a):
+    if not re.match(r"^[A-Za-z0-9][\w.\[\],=<>!~@ -]*$", a):
+        return False  # a placeholder or prose, not a requirement
+    if a.startswith("$") or "${" in a or "{{" in a:
+        return False  # resolved at run time from something we cannot read here
+    if is_local(a):
+        return False
+    return "==" not in a and " @ " not in a and "@" not in a
+
+
+def pip_findings(args, base):
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-r", "--requirement") and i + 1 < len(args):
+            f = args[i + 1]
+            i += 2
+            if "$" in f:
+                continue
+            p = f if os.path.isabs(f) else os.path.join(base, f)
+            if not pinned_requirements(p):
+                out.append(f"`-r {f}` holds a requirement with no == pin or hash")
+            continue
+        if a in ("-c", "--constraint", "-e", "--editable", "-i", "--index-url", "--extra-index-url", "--python", "-p", "--target", "-t", "--prefix", "--find-links", "-f"):
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        if py_requirement_bad(a):
+            out.append(f"`{a}` has no == pin")
+        i += 1
+    return out
+
+
+def package_files(root):
+    """The repo's own package.json and package-lock.json files. A symlink or another repo inside this one is not followed:
+    `scratch` links to a folder of any size, and a glob over it never came back."""
+    found = {"package.json": [], "package-lock.json": []}
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x != "node_modules" and not x.startswith(".") and not os.path.exists(os.path.join(d, x, ".git")))
+        for name in found:
+            if name in files:
+                found[name].append(os.path.join(d, name))
+    return found["package.json"], found["package-lock.json"]
+
+
+def package_json_names(root):
+    names = set()
+    manifests, locks = package_files(root)
+    for p in manifests:
+        try:
+            d = json.loads(read(p))
+        except (OSError, ValueError):
+            continue
+        for k in ("dependencies", "devDependencies", "optionalDependencies"):
+            names.update((d.get(k) or {}).keys())
+        names.update(((d.get("bin") if isinstance(d.get("bin"), dict) else {}) or {}).keys())
+    for p in locks:
+        try:
+            lock = json.loads(read(p))
+        except (OSError, ValueError):
+            continue
+        for meta in (lock.get("packages") or {}).values():
+            b = meta.get("bin")
+            if isinstance(b, dict):
+                names.update(b.keys())
+    return names
+
+
+def has_version(spec):
+    """`pkg@1.2.3` or `@scope/pkg@1.2.3`; `@latest`, `@next` and a bare name are not a pin."""
+    at = spec.rfind("@")
+    if at <= 0:
+        return False
+    v = spec[at + 1:]
+    return bool(v) and v not in ("latest", "next", "beta", "canary", "*")
+
+
+def npm_findings(args, local_pkgs):
+    sub = next((a for a in args if not a.startswith("-")), None)
+    if sub not in ("install", "i", "add"):
+        return []
+    rest = args[args.index(sub) + 1:]
+    out = []
+    for a in rest:
+        if not re.match(r"^@?[\w][\w./-]*(@\S*)?$", a):
+            continue
+        if a.startswith("-") or is_local(a) or a.startswith("$") or "${" in a:
+            continue
+        if a.startswith(("file:", "git+", "github:")):
+            continue
+        if not has_version(a) and a not in ("--", "."):
+            out.append(f"npm install `{a}` has no @version")
+    return out
+
+
+def npx_findings(args, local_pkgs):
+    if "--no-install" in args or "--no" in args:
+        return []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-p", "--package", "--package="):
+            if i + 1 < len(args) and not has_version(args[i + 1]):
+                return [f"npx `{args[i + 1]}` has no version"]
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        if not re.match(r"^@?[\w][\w./@-]*$", a) or is_local(a):
+            return []
+        name = a[: a.rfind("@")] if has_version(a) else a
+        if has_version(a) or name in local_pkgs:
+            return []
+        return [f"npx `{a}` has no version and is not in a package.json"]
+    return []
+
+
+def curl_sh_findings(line):
+    m = re.search(r"\b(curl|wget)\b[^|]*\|\s*(?:sudo\s+(?:-\w+\s+)?)?(sh|bash|zsh|python3?|node)\b(.*)$", line)
+    if not m:
+        return []
+    head, tail = line[: m.end(2)], m.group(3)
+    url = re.search(r"https?://\S+", head)
+    u = url.group(0) if url else head
+    if re.search(r"/(latest|HEAD)(/|$)|refs/heads/(main|master)|/(main|master)/", u):
+        return [f"`{u}` piped to {m.group(2)} follows a moving ref"]
+    if VERSION_RE.search(u) or re.search(r"VERSION=\S|--version[= ]\S|-v\s*\S*\d|-s\s+--\s+v?\d", head + tail):
+        return []
+    return [f"`{u}` piped to {m.group(2)} has no pinned version"]
+
+
+def go_findings(args):
+    sub = next((a for a in args if not a.startswith("-")), None)
+    if sub != "install":
+        return []
+    out = []
+    for a in args[args.index("install") + 1:]:
+        if a.startswith("-") or is_local(a) or a.startswith("$"):
+            continue
+        if "@" not in a:
+            out.append(f"go install `{a}` has no @version")
+        elif a.rsplit("@", 1)[1] in BRANCHES | {"upgrade", "patch"}:
+            out.append(f"go install `{a}` follows a moving ref")
+    return out
+
+
+def uv_with_findings(args):
+    out = []
+    for i, a in enumerate(args):
+        v = None
+        if a == "--with" and i + 1 < len(args):
+            v = args[i + 1]
+        elif a.startswith("--with="):
+            v = a[7:]
+        if v:
+            for part in v.split(","):
+                if py_requirement_bad(part):
+                    out.append(f"`--with {part}` has no == pin")
+    return out
+
+
+def command_findings(cmd, base, local_pkgs):
+    t = tokens(cmd)
+    # drop leading env assignments, sudo and `run:`-style noise
+    while t and (re.match(r"^\w+=", t[0]) or t[0] in ("sudo", "exec", "time", "-")):
+        t = t[1:]
+    if not t:
+        return []
+    exe = os.path.basename(t[0])
+    rest = t[1:]
+    if exe in ("pip", "pip3") or re.fullmatch(r"python3?(\.\d+)?", exe) and rest[:2] == ["-m", "pip"]:
+        if exe.startswith("python"):
+            rest = rest[2:]
+        return pip_findings(rest[1:], base) if rest[:1] == ["install"] else []
+    if exe == "uv":
+        if rest[:2] == ["pip", "install"]:
+            return pip_findings(rest[2:], base)
+        if rest[:1] in (["run"], ["tool"]) or "--with" in rest or any(a.startswith("--with=") for a in rest):
+            f = uv_with_findings(rest)
+            if rest[:2] == ["tool", "install"]:
+                f += [f"uv tool install `{a}` has no == pin" for a in rest[2:] if not a.startswith("-") and py_requirement_bad(a)]
+            if rest[:2] == ["tool", "run"]:
+                a = next((a for a in rest[2:] if not a.startswith("-")), None)
+                if a and py_requirement_bad(a):
+                    f.append(f"uv tool run `{a}` has no == pin")
+            return f
+        return []
+    if exe in ("uvx", "pipx") and (exe == "uvx" or rest[:1] in (["run"], ["install"])):
+        args = rest[1:] if exe == "pipx" else rest
+        f = uv_with_findings(args)
+        a = next((a for a in args if not a.startswith("-")), None)
+        if a and py_requirement_bad(a):
+            f.append(f"{exe} `{a}` has no == pin")
+        return f
+    if exe in ("npm", "pnpm", "yarn"):
+        if exe == "npm":
+            return npm_findings(rest, local_pkgs)
+        return []
+    if exe in ("npx", "bunx"):
+        return npx_findings(rest, local_pkgs)
+    if exe == "go":
+        return go_findings(rest)
+    return []
+
+
+def script_findings(text, base, local_pkgs, is_workflow):
+    """-> [(line, what)] from shell-like text."""
+    out = []
+    for n, line in logical_lines(text):
+        s = line.strip()
+        if is_workflow:
+            m = re.match(r"^-?\s*uses:\s*(\S+)", s)
+            if m:
+                ref = m.group(1).strip("'\"")
+                if not ref.startswith(("./", "docker://")) and "@" in ref and ref.rsplit("@", 1)[1] in BRANCHES:
+                    out.append((n, f"action `{ref}` follows a branch"))
+                continue
+        if s.startswith("#"):
+            continue
+        s = re.sub(r"\s#\s.*$", "", s) if not re.search(r"https?://\S*#", s) else s
+        for what in curl_sh_findings(s):
+            out.append((n, what))
+        pipeless = re.sub(r"\|(?!\|)", ";", s)
+        for cmd in split_commands(pipeless):
+            cmd = re.sub(r"^(run|-\s*run):\s*", "", cmd)
+            for what in command_findings(cmd, base, local_pkgs):
+                out.append((n, what))
+    return out
+
+
+QUOTED = re.compile(r"""(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)')""")
+CMD_START = re.compile(r"^(?:\w+=\S+\s+)*(?:sudo\s+)?(?:pip3?|python3?\s+-m\s+pip|uv|uvx|pipx|npm|npx|go|curl|wget)\s")
+
+
+def code_findings(text, base, local_pkgs):
+    """Commands a Python/JS/TS file runs: an argv list of quoted words, or one quoted command string. Prose is not read."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        strs = [a or b for a, b in QUOTED.findall(line)]
+        if not strs:
+            continue
+        cands = []
+        for m in re.finditer(r"(?=[\[(]\s*((?:\"(?:uv|uvx|pip3?|pipx|npm|npx|go)\"|'(?:uv|uvx|pip3?|pipx|npm|npx|go)')\s*,[^\])]*)[\])])", line):
+            words = [a or b for a, b in QUOTED.findall(m.group(1))]
+            if len(words) > 1 and words[1] not in ("uv", "uvx", "pipx", "npx", "bunx", "npm", "go", "pip"):
+                cands.append(" ".join(words))
+        cands += [x for x in strs if CMD_START.match(x)]
+        cands = [c for c in cands if "{" not in c]
+        for c in cands:
+            for what in curl_sh_findings(c) + [w for cmd in split_commands(c) for w in command_findings(cmd, base, local_pkgs)]:
+                out.append((n, what))
+    return out
+
+
+def pep723_findings(text):
+    m = re.search(r"^# /// script\s*$(.*?)^# ///\s*$", text, re.S | re.M)
+    if not m:
+        return []
+    start = text[: m.start(1)].count("\n") + 1
+    body = [re.sub(r"^# ?", "", ln) for ln in m.group(1).splitlines()]
+    joined = "\n".join(body)
+    d = re.search(r"dependencies\s*=\s*\[(.*?)\]", joined, re.S)
+    if not d:
+        return []
+    out = []
+    for dep in re.finditer(r"""["']([^"']+)["']""", d.group(1)):
+        spec = dep.group(1)
+        if not UPPER.search(spec):
+            line = start + next((i for i, b in enumerate(body) if dep.group(0) in b), 0)
+            out.append((line, f"PEP 723 dependency `{spec}` has no ==, ~= or < bound"))
+    return out
+
+
+def referenced(text, root):
+    found = set()
+    for m in PATH_RE.finditer(text):
+        p = os.path.normpath(m.group(0))
+        if os.path.isabs(p) or p.startswith(".."):
+            continue
+        if os.path.isfile(os.path.join(root, p)):
+            found.add(p)
+    return found
+
+
+def scan(root, extra_globs=()):
+    root = os.path.abspath(root)
+    local_pkgs = package_json_names(root)
+    wf = sorted(glob.glob(os.path.join(root, ".github", "workflows", "*.y*ml")))
+    findings, queue, seen = [], [], set()
+    for f in wf:
+        text = read(f)
+        findings += [(os.path.relpath(f, root), n, w) for n, w in script_findings(text, root, local_pkgs, True)]
+        queue += sorted(referenced(text, root))
+        if re.search(r"\bws test\b", text):
+            queue += [os.path.relpath(p, root) for p in sorted(glob.glob(os.path.join(root, "bin", "*"))) if p.endswith(SCRIPT_EXT)]
+    for g in extra_globs:
+        queue += [os.path.relpath(p, root) for p in sorted(glob.glob(os.path.join(root, g), recursive=True)) if os.path.isfile(p)]
+    while queue:
+        rel = queue.pop()
+        if rel in seen or not rel.endswith(SCRIPT_EXT):
+            continue
+        seen.add(rel)
+        try:
+            text = read(os.path.join(root, rel))
+        except OSError:
+            continue
+        findings += [(rel, n, w) for n, w in pep723_findings(text)]
+        name = os.path.basename(rel)
+        if name.startswith(("test_", "test-")):
+            continue  # fixtures name installs on purpose; a test's own PEP 723 block is checked above
+        if rel.endswith((".sh", ".bash")):
+            findings += [(rel, n, w) for n, w in script_findings(text, root, local_pkgs, False)]
+        else:
+            findings += [(rel, n, w) for n, w in code_findings(text, root, local_pkgs)]
+        queue += sorted(referenced(text, root))
+    return sorted(set(findings))
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="lockcheck", description=__doc__.split("\n")[0])
+    p.add_argument("--dir", default=".", help="repo root (default: the current directory)")
+    p.add_argument("--scripts", action="append", default=[], metavar="GLOB", help="also scan these files, relative to --dir")
+    a = p.parse_args(argv)
+    if not os.path.isdir(os.path.join(a.dir, ".github", "workflows")):
+        print(f"lock-check: no .github/workflows in {a.dir}", file=sys.stderr)
+        return 2
+    found = scan(a.dir, a.scripts)
+    for f, n, w in found:
+        print(f"{f}:{n} {w}")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
