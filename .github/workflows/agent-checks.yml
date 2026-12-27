@@ -1,5 +1,5 @@
 # Reusable agent-checks: flags the lines a pull request adds that look like agent smells (skipped tests, empty catches,
-# silenced warnings, stubs, tests without assertions). Tool: https://github.com/Egoushka/agent-checks (public).
+# silenced warnings, stubs, tests without assertions, tests that wait or only read source text). Tool: https://github.com/Egoushka/agent-checks (public).
 # The checker is pinned in this file because `uses:` takes no expression; a new agent-checks release is a new release of this repo.
 #
 #   on: pull_request
@@ -42,6 +42,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - uses: Egoushka/agent-checks@f99177da7bf1b3ebdbc26acb49227bcbedb0ea20 # main after v1.0.0: a custom Fact or Theory attribute counts as a test
+      - uses: Egoushka/agent-checks@cfc928cecfaa0f653ceddff3507289bbf8907664 # v1.1.3
         with:
           base: ${{ inputs.base }}
