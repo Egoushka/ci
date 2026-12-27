@@ -64,6 +64,9 @@ pub struct Manifest {
     pub quickstart_image: Option<String>,
     /// Lines drawn on the right of the banner when there is no recorded demo to quote (lists, sites).
     pub specimen: Vec<String>,
+    /// Alt text of the repo's own welcome picture (`welcome.svg`, and `welcome-phone.svg` for narrow screens). It replaces
+    /// the generated banner, so each README can open with a drawing made from what its program does.
+    pub welcome: Option<String>,
 }
 
 fn str_of(t: &Table, k: &str) -> Option<String> {
@@ -132,6 +135,10 @@ pub fn parse(text: &str, origin: &str) -> Result<Manifest, String> {
             _ => return Err(format!("{origin}: demo.cols is a whole number of columns, 1 or more")),
         },
     };
+    let welcome = str_of(&t, "welcome");
+    if welcome.as_deref().is_some_and(|w| w.trim().is_empty() || w.contains('\n')) {
+        return Err(format!("{origin}: `welcome` is one line that says what the picture shows"));
+    }
     Ok(Manifest {
         owner,
         name,
@@ -148,6 +155,7 @@ pub fn parse(text: &str, origin: &str) -> Result<Manifest, String> {
         demo_cols,
         quickstart_image,
         specimen: strings(t.get("specimen")),
+        welcome,
     })
 }
 
@@ -174,6 +182,12 @@ mod tests {
         assert!(err("[quickstart]\nimage = \"--privileged\"").contains("quickstart.image"));
         assert!(err("[quickstart]\nimage = \"debian; rm\"").contains("quickstart.image"));
         assert!(parse("name = \"x\"\npromise = \"p\"\nkind = \"tool\"\n[quickstart]\nimage = \"mcr.microsoft.com/dotnet/sdk:10.0\"", "t").is_ok());
+    }
+
+    #[test]
+    fn welcome_is_one_line_of_words() {
+        assert!(err("welcome = \" \"").contains("welcome"));
+        assert!(err("welcome = \"a\\nb\"").contains("welcome"));
     }
 
     #[test]
