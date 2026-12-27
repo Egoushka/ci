@@ -45,6 +45,7 @@ class Stub(unittest.TestCase):
         self.log.touch()
 
     def run_step(self, script, tag_at, cwd=None, branches=(), **env):
+        tags = "echo refs/tags/v1.2.3" if tag_at else ":"
         answer = f'echo {tag_at}' if tag_at else 'echo "HTTP 422" >&2; exit 1'
         listed = "".join(f"echo refs/heads/{b}; " for b in branches) or ":"
         gh = self.dir / "gh"
@@ -52,6 +53,7 @@ class Stub(unittest.TestCase):
                       f'echo "$*" >> "{self.log}"\n'
                       'case "$*" in\n'
                       f'  "api repos/o/r/git/matching-refs/heads/v1.2.3 --jq .[].ref") {listed} ;;\n'
+                      f'  "api repos/o/r/git/matching-refs/tags/v1.2.3 --jq .[].ref") {tags} ;;\n'
                       f'  "api repos/o/r/commits/refs/tags/v1.2.3 --jq .sha") {answer} ;;\n'
                       '  "release view v1.2.3") exit 1 ;;\n'
                       'esac\n')
@@ -71,6 +73,7 @@ class Source(Stub):
         out.unlink(missing_ok=True)
         r = self.run_step(script_in(f".github/workflows/{kind}.yml", "source"), tag_at, branches=branches,
                           TAG=tag, DRY_RUN=dry, GITHUB_SHA=sha, GITHUB_REF_NAME=ref_name)
+        self.said = r.stdout
         return r.returncode, out.read_text().strip() if out.exists() else ""
 
     def refused(self, **kw):
@@ -81,8 +84,8 @@ class Source(Stub):
 
     def test_a_named_or_pushed_tag_gives_its_commit(self):
         for k in RELEASE_KINDS:
-            self.assertEqual(self.pick(k, "v1.2.3", ref_name="v1.2.3", sha="aaaa"), (0, "sha=aaaa"), k)
-            self.assertEqual(self.pick(k, "", ref_name="v1.2.3", sha="aaaa"), (0, "sha=aaaa"), k)
+            self.assertEqual(self.pick(k, "v1.2.3", ref_name="v1.2.3", sha="aaaa"), (0, "sha=aaaa\ntagged=true"), k)
+            self.assertEqual(self.pick(k, "", ref_name="v1.2.3", sha="aaaa"), (0, "sha=aaaa\ntagged=true"), k)
 
     def test_a_missing_tag_stops(self):
         self.refused(tag="v1.2.3", sha="aaaa", tag_at="")
@@ -92,7 +95,7 @@ class Source(Stub):
         self.refused(tag="", ref_name="v1.2.3", sha="aaaa", branches=["v1.2.3"])
 
     def test_a_branch_that_only_starts_like_the_tag_does_not_stop(self):
-        self.assertEqual(self.pick("release-nuget", "v1.2.3", sha="aaaa", branches=["v1.2.3-notes"]), (0, "sha=aaaa"))
+        self.assertEqual(self.pick("release-nuget", "v1.2.3", sha="aaaa", branches=["v1.2.3-notes"]), (0, "sha=aaaa\ntagged=true"))
 
     def test_a_run_that_is_not_on_the_commit_of_the_tag_stops(self):
         self.refused(tag="", ref_name="v1.2.3", sha="bbbb")
@@ -101,10 +104,29 @@ class Source(Stub):
     def test_a_run_on_something_that_is_no_version_tag_stops(self):
         self.refused(tag="", ref_name="main")
 
-    def test_a_dry_run_takes_the_commit_of_the_run(self):
+    def test_a_dry_run_checks_the_tag_and_publishes_nothing(self):
         for k in RELEASE_KINDS:
-            self.assertEqual(self.pick(k, "v1.2.3", dry="true"), (0, "sha=head"), k)
-        self.assertEqual(self.calls(), "")
+            got = self.pick(k, "v1.2.3", dry="true", sha="aaaa")
+            self.assertEqual(got, (0, "sha=aaaa\ntagged=true"), k)
+            self.assertNotIn("::warning::", self.said, k)
+        self.refused(tag="v1.2.3", dry="true", sha="bbbb")
+        self.refused(tag="v1.2.3", dry="true", sha="aaaa", branches=["v1.2.3"])
+        self.refused(tag="", dry="true", ref_name="main")
+        for k in RELEASE_KINDS:
+            # Before the tag exists a dry run builds the commit it is on, and says that a release needs the tag.
+            got = self.pick(k, "v1.2.3", dry="true", tag_at="")
+            self.assertEqual(got, (0, "sha=head\ntagged=false"), k)
+            self.assertIn("::warning::there is no tag v1.2.3 yet", self.said, k)
+            for name, text in jobs_of(k).items():
+                for step in re.split(r"^      - ", text, flags=re.M):
+                    if any(p in step for p in PUBLISHES):
+                        # Skipped by the step, by its job, or by an input that a dry run sets to "do not publish".
+                        self.assertRegex(step + text.split("    steps:")[0],
+                                         r"!inputs\.dry-run|dry-run: \$\{\{ inputs\.dry-run|steps\.want\.outputs\.push == 'true'", (k, name))
+        r = self.run_step(script_in(".github/workflows/release-nuget.yml", "want"), "", DRY_RUN="true",
+                          NUGET_USER="someone", HAS_KEY="true")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("push=false", (self.dir / "out").read_text().split()[-1])
 
 
 def checks_again():

@@ -56,6 +56,7 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.source.outputs.sha }}
+      tagged: ${{ steps.source.outputs.tagged }}
     steps:
       - id: source
         env:
@@ -65,19 +66,27 @@ jobs:
         run: |
           set -euo pipefail
           sha=$GITHUB_SHA
-          if [ "$DRY_RUN" != true ]; then
-            tag=${TAG:-$GITHUB_REF_NAME}
-            [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$tag'"; exit 1; }
-            branches=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$tag" --jq '.[].ref')
-            if grep -qxF "refs/heads/$tag" <<< "$branches"; then
-              echo "::error::a branch is named $tag, like the tag; delete or rename the branch"; exit 1
-            fi
+          tagged=true
+          tag=${TAG:-$GITHUB_REF_NAME}
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must look like v1.2.3, got '$tag'"; exit 1; }
+          branches=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$tag" --jq '.[].ref')
+          if grep -qxF "refs/heads/$tag" <<< "$branches"; then
+            echo "::error::a branch is named $tag, like the tag; delete or rename the branch"; exit 1
+          fi
+          if [ "$DRY_RUN" = true ]; then
+            tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+            grep -qxF "refs/tags/$tag" <<< "$tags" || tagged=false
+          fi
+          if [ "$tagged" = true ]; then
             sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
             if [ "$sha" != "$GITHUB_SHA" ]; then
               echo "::error::this run is on $GITHUB_SHA and tag $tag is on $sha; start it on the tag (--ref $tag)"; exit 1
             fi
+          else
+            echo "::warning::there is no tag $tag yet: this dry run builds $sha; a release needs the tag first"
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tagged=$tagged" >> "$GITHUB_OUTPUT"
   publish:
     needs: source
     runs-on: ubuntu-24.04
@@ -150,7 +159,7 @@ jobs:
           user: ${{ inputs.nuget-user }}
       - id: still
         name: The tag is still on the commit that was built
-        if: ${{ !inputs.dry-run }}
+        if: ${{ !inputs.dry-run || needs.source.outputs.tagged == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
