@@ -231,6 +231,12 @@ fn is_emoji(c: char) -> bool {
 }
 
 pub fn banner_html(m: &Manifest) -> String {
+    if let Some(alt) = &m.welcome {
+        return format!(
+            "<picture>\n  <source media=\"(max-width: 600px)\" srcset=\".github/readme/welcome-phone.svg\">\n  <img alt=\"{}\" src=\".github/readme/welcome.svg\" width=\"100%\">\n</picture>",
+            crate::svg::esc(alt)
+        );
+    }
     format!(
         "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\".github/readme/banner-dark.svg\">\n  <img alt=\"{}\" src=\".github/readme/banner-light.svg\" width=\"100%\">\n</picture>",
         crate::svg::esc(&format!("{}: {}", m.name, m.promise))
@@ -580,6 +586,18 @@ mod tests {
         let fenced = g.replacen("<picture>", "```html\n<picture>", 1).replacen("</picture>", "</picture>\n```", 1);
         assert!(rules(&fenced, &m).contains(&"hero"));
         assert!(rules(&format!("<!-- generated -->\n{g}"), &m).is_empty());
+    }
+
+    #[test]
+    fn a_welcome_picture_takes_the_place_of_the_banner() {
+        let mut m = manifest("tool");
+        let banner = good(&m);
+        m.welcome = Some("A lock that opens for one key.".into());
+        assert_eq!(rules(&banner, &m), vec!["hero"]);
+        for f in ["welcome", "welcome-phone"] {
+            std::fs::write(repo().join(format!(".github/readme/{f}.svg")), "<svg/>").unwrap();
+        }
+        assert!(rules(&good(&m), &m).is_empty(), "{:?}", rules(&good(&m), &m));
     }
 
     #[test]

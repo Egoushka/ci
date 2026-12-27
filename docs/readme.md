@@ -1,6 +1,6 @@
 # The README system
 
-One look and one structure for the README of every public repo, produced by `tools/readme-kit` and checked by the
+One structure for the README of every public repo, under a picture of its own, produced by `tools/readme-kit` and checked by the
 `readme` reusable workflow. The words stay the author's; the banner, the demo and the order are the system's.
 
 ## What a README carries, in order
@@ -8,6 +8,9 @@ One look and one structure for the README of every public repo, produced by `too
 1. **Banner**: `.github/readme/banner-{light,dark}.svg` in a `<picture>`, drawn from `.github/readme/readme.toml`: the name,
    the tags, and on the right the first lines of the real demo, fading out. Paper and graphite with one amber edge,
    the accent of hrabovskyi.online.
+   A repo with a **welcome picture** sets `welcome = "what the picture shows"` instead: `.github/readme/welcome.svg` (880
+   wide) and `welcome-phone.svg` (480 wide, shown up to 600 px). It is drawn by hand from what that one program does, so a
+   newcomer gets the point before reading. No two repos share a form, a cast or a lettering.
 2. **Badges** (optional, one line): each one links to what it measures (CI run, package page, licence).
 3. **The promise**: one line, verbatim from `promise` in readme.toml. It is also the alt text of the banner and the
    repo description.
@@ -64,6 +67,7 @@ promise = "One line: what you get."  # the first paragraph, verbatim
 kind = "tool"                        # tool | library | list | site | profile | lab; tool and library owe demo + quickstart
 tags = ["C# / .NET 10", "MCP server"]
 specimen = ["lines for the banner", "when there is no demo"]
+welcome = "A lock opens for one key."  # the repo has its own picture; replaces the banner, this is its alt text
 
 [demo]
 title = "what the recording shows"
